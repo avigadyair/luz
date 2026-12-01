@@ -1,0 +1,501 @@
+/* לוז משפחתי – web UI. Runs inside the Android app (window.Android bridge); in a normal browser it shows a demo. */
+'use strict';
+window.LUZ_APP = true;
+
+const DEMO = !window.Android;
+const A = window.Android || makeDemoBridge();
+
+const $ = (s, el) => (el || document).querySelector(s);
+const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+const escH = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const DOW = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const DOW_SHORT = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
+const RRULE_DAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+const REMINDERS = [[-1, 'ללא תזכורת'], [0, 'בזמן האירוע'], [5, '5 דקות לפני'], [10, '10 דקות לפני'], [15, 'רבע שעה לפני'],
+  [30, 'חצי שעה לפני'], [60, 'שעה לפני'], [120, 'שעתיים לפני'], [1440, 'יום לפני']];
+const QUICK_MSGS = ['אני בדרך הביתה', 'מי אוסף את הילדים היום?', 'תתקשר/י אליי כשאפשר', 'הוספתי משהו ללוז, תציץ/י', 'אני מאחר/ת קצת'];
+
+const state = { day: null, cfg: null, events: [], voiceTarget: 'event', scrolledFor: null, sheetBack: null };
+
+/* ---------- dates ---------- */
+function parseISO(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); }
+function iso(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+function todayISO() { return iso(new Date()); }
+function addDays(s, n) { const d = parseISO(s); d.setDate(d.getDate() + n); return iso(d); }
+function hm(min) { min = Math.max(0, Math.min(min, 24 * 60 - 1)); return pad(Math.floor(min / 60)) + ':' + pad(min % 60); }
+function minOf(v) { const [h, m] = String(v || '0:0').split(':').map(Number); return h * 60 + (m || 0); }
+function clock(ms) { const d = new Date(ms); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
+function dayLabel(s) { const d = parseISO(s); return `יום ${DOW[d.getDay()]} ${d.getDate()}/${d.getMonth() + 1}`; }
+
+/* ---------- helpers ---------- */
+function toast(t) {
+  const el = $('#toast'); el.textContent = t; el.classList.remove('hidden');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.add('hidden'), 2600);
+}
+function cfg() { return state.cfg; }
+function colName(i) { return (cfg().columns[i] || {}).name || ''; }
+function myName() { return colName(cfg().myColumn); }
+function otherIdx() { return cfg().myColumn === 0 ? 1 : 0; }
+function saveCfg(partial) { state.cfg = JSON.parse(A.setConfig(JSON.stringify(partial))); }
+
+/* ---------- boot ---------- */
+function boot() {
+  state.day = todayISO();
+  state.cfg = JSON.parse(A.getConfig());
+  bindChrome();
+  if (!A.hasPermission()) return renderPermission();
+  render();
+  if (!cfg().configured) openSettings(true);
+  else handleLaunch();
+}
+
+function bindChrome() {
+  $('#prevDay').onclick = () => go(-1);
+  $('#nextDay').onclick = () => go(1);
+  $('#todayBtn').onclick = () => { state.day = todayISO(); render(); };
+  $('#settingsBtn').onclick = () => openSettings(false);
+  $('#dateBtn').onclick = () => { const p = $('#datePick'); p.value = state.day; if (p.showPicker) p.showPicker(); else p.click(); };
+  $('#datePick').onchange = e => { if (e.target.value) { state.day = e.target.value; render(); } };
+  $('#addBtn').onclick = () => openAdd({});
+  $('#voiceBtn').onclick = () => startVoice('event');
+  $('#msgBtn').onclick = () => openMessage('');
+  $('#overlay').addEventListener('click', e => { if (e.target.id === 'overlay') closeSheet(); });
+
+  const grid = $('#grid');
+  grid.addEventListener('click', e => {
+    const chip = e.target.closest('.chip');
+    if (chip) return openEvent(state.events[+chip.dataset.i]);
+    const cell = e.target.closest('.cell');
+    if (cell) openAdd({ column: +cell.dataset.col, hour: +cell.dataset.h, date: state.day });
+  });
+  let sx = 0, sy = 0;
+  grid.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+  grid.addEventListener('touchend', e => {
+    const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 50) go(dx > 0 ? 1 : -1);
+  }, { passive: true });
+}
+
+function go(n) { state.day = addDays(state.day, n); render(); }
+
+/* ---------- main grid ---------- */
+function render() {
+  const c = cfg();
+  const isToday = state.day === todayISO();
+  $('#dateTitle').textContent = dayLabel(state.day);
+  $('#dateSub').textContent = isToday ? 'היום' : (state.day === addDays(todayISO(), 1) ? 'מחר' : (state.day === addDays(todayISO(), -1) ? 'אתמול' : ''));
+  for (let i = 0; i < 3; i++) $('#head' + i).textContent = colName(i);
+
+  state.events = JSON.parse(A.getEvents(state.day, 1));
+  const dayStart = parseISO(state.day); dayStart.setHours(0, 0, 0, 0);
+  const startMs = dayStart.getTime();
+  const hourOf = e => e.begin < startMs ? 0 : new Date(e.begin).getHours();
+  const timed = state.events.map((e, i) => ({ e, i })).filter(x => !x.e.allDay);
+  const allDay = state.events.map((e, i) => ({ e, i })).filter(x => x.e.allDay);
+  const minH = Math.min(c.dayStartHour, ...timed.map(x => hourOf(x.e)), 24);
+  const nowH = isToday ? new Date().getHours() : -1;
+
+  const chip = x => {
+    const e = x.e;
+    const t = e.allDay ? '' : (new Date(e.begin).getMinutes() || e.end - e.begin !== 3600000 ? `<small>${clock(e.begin)}–${clock(e.end)}</small>` : '');
+    return `<button class="chip c${e.column}" data-i="${x.i}">${escH(e.title)}${e.recurring ? ' 🔁' : ''}${t}</button>`;
+  };
+  const cells = (list, h) => [0, 1, 2].map(col =>
+    `<div class="cell" data-col="${col}" data-h="${h}">${list.filter(x => x.e.column === col).map(chip).join('')}</div>`).join('');
+
+  let html = '';
+  if (DEMO) html += `<div class="card" style="margin-top:8px">מצב הדגמה – באפליקציה המותקנת יוצגו היומנים שלכם.</div>`;
+  if (!c.configured) html += `<div class="empty-state"><h2>כמעט מוכן</h2>צריך לבחור איזה יומן מוצג בכל טור.<br><br><button class="btn primary" onclick="openSettings(true)">להגדרות</button></div>`;
+  if (allDay.length) html += `<div class="row allday"><div class="hour">כל היום</div>${cells(allDay, -1)}</div>`;
+  for (let h = minH; h < 24; h++) {
+    html += `<div class="row${h === nowH ? ' now' : ''}" id="h${h}"><div class="hour">${pad(h)}:00</div>${cells(timed.filter(x => hourOf(x.e) === h), h)}</div>`;
+  }
+  $('#grid').innerHTML = html;
+
+  if (state.scrolledFor !== state.day) {
+    state.scrolledFor = state.day;
+    const target = isToday ? Math.max(minH, nowH - 1) : Math.max(minH, Math.min(8, ...timed.map(x => hourOf(x.e))));
+    const el = document.getElementById('h' + target);
+    $('#grid').scrollTop = el ? el.offsetTop - $('#grid').offsetTop : 0;
+  }
+}
+
+function renderPermission() {
+  $('#grid').innerHTML = `<div class="empty-state"><h2>ברוכים הבאים ללוז המשפחתי</h2>
+    כדי להציג את הלוז, האפליקציה צריכה גישה ליומן שבטלפון (שמסונכרן עם יומן גוגל) ואישור לשלוח התראות.<br><br>
+    <button class="btn primary" id="permBtn">מתן הרשאות</button></div>`;
+  $('#permBtn').onclick = () => A.requestPermissions();
+}
+window.onPermissions = ok => {
+  state.cfg = JSON.parse(A.getConfig());
+  if (!ok) return renderPermission();
+  render();
+  if (!cfg().configured) openSettings(true);
+};
+
+/* ---------- sheets ---------- */
+function openSheet(html, back) {
+  $('#sheet').innerHTML = html;
+  $('#overlay').classList.remove('hidden');
+  $('#sheet').scrollTop = 0;
+  state.sheetBack = back || null;
+}
+function closeSheet() { $('#overlay').classList.add('hidden'); $('#sheet').innerHTML = ''; state.sheetBack = null; }
+window.onBack = () => {
+  if ($('#overlay').classList.contains('hidden')) return false;
+  if (state.sheetBack) state.sheetBack(); else closeSheet();
+  return true;
+};
+
+/* ---------- add event ---------- */
+function openAdd(pre) {
+  const c = cfg();
+  const now = new Date();
+  const f = {
+    title: pre.title || '',
+    column: pre.column != null ? pre.column : c.myColumn,
+    date: pre.date || state.day,
+    allDay: pre.allDay != null ? pre.allDay : pre.hour === -1,
+    startMin: pre.startMin != null ? pre.startMin : (pre.hour >= 0 ? pre.hour * 60 : Math.min(23, now.getHours() + 1) * 60),
+    endMin: pre.endMin,
+    repeat: pre.repeat || 'NONE',
+    weekdays: new Set(pre.weekdays || []),
+    reminder: pre.reminder != null ? pre.reminder : c.defaultReminder,
+    heard: pre.heard || ''
+  };
+  if (f.endMin == null) f.endMin = f.startMin + 60;
+  const notifyDefault = f.column !== c.myColumn;
+  const remOpts = REMINDERS.some(r => r[0] === f.reminder) ? REMINDERS : REMINDERS.concat([[f.reminder, f.reminder + ' דקות לפני']]);
+
+  openSheet(`
+    <h2>אירוע חדש</h2>
+    ${f.heard ? `<div class="heard">🎤 שמעתי: „${escH(f.heard)}”<br><small>בדקו שהכול נכון לפני שמירה</small></div>` : ''}
+    <div class="line"><input type="text" id="fTitle" placeholder="מה?" value="${escH(f.title)}">
+      <button class="btn small" id="fMic" style="flex:0 0 auto">🎤</button></div>
+    <label class="f">של מי</label>
+    <div class="seg" id="fCol">${[0, 1, 2].map(i => `<button data-v="${i}" class="c${i}${f.column === i ? ' on' : ''}">${escH(colName(i))}</button>`).join('')}</div>
+    <label class="f">תאריך</label>
+    <input type="date" id="fDate" value="${f.date}">
+    <label class="check"><input type="checkbox" id="fAllDay" ${f.allDay ? 'checked' : ''}> כל היום</label>
+    <div class="line" id="fTimes"${f.allDay ? ' style="display:none"' : ''}>
+      <div><label class="f">משעה</label><input type="time" id="fStart" value="${hm(f.startMin)}"></div>
+      <div><label class="f">עד</label><input type="time" id="fEnd" value="${hm(f.endMin)}"></div>
+    </div>
+    <label class="f">חזרה</label>
+    <select id="fRepeat">
+      <option value="NONE">חד־פעמי</option><option value="DAILY">כל יום</option>
+      <option value="SCHOOL">ימים א׳–ה׳</option><option value="WEEKLY">כל שבוע (בחירת ימים)</option>
+      <option value="MONTHLY">כל חודש</option>
+    </select>
+    <div class="days" id="fDays"${f.repeat === 'WEEKLY' ? '' : ' style="display:none"'}>
+      ${DOW_SHORT.map((d, i) => `<button data-v="${i}" class="${f.weekdays.has(i) ? 'on' : ''}">${d}</button>`).join('')}
+    </div>
+    <label class="f">תזכורת</label>
+    <select id="fRem">${remOpts.map(r => `<option value="${r[0]}"${r[0] === f.reminder ? ' selected' : ''}>${r[1]}</option>`).join('')}</select>
+    <label class="check"><input type="checkbox" id="fNotify" ${notifyDefault ? 'checked' : ''}> לשלוח הודעה ל${escH(colName(otherIdx()))}</label>
+    <div class="actions"><button class="btn primary" id="fSave">שמירה</button><button class="btn" id="fCancel">ביטול</button></div>
+  `);
+  $('#fRepeat').value = f.repeat;
+  $$('#fCol button').forEach(b => b.onclick = () => {
+    $$('#fCol button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    $('#fNotify').checked = +b.dataset.v !== cfg().myColumn;
+  });
+  $('#fAllDay').onchange = e => { $('#fTimes').style.display = e.target.checked ? 'none' : ''; };
+  $('#fStart').onchange = () => {
+    const s = minOf($('#fStart').value), e = minOf($('#fEnd').value);
+    if (e <= s) $('#fEnd').value = hm(s + 60);
+  };
+  $('#fRepeat').onchange = e => {
+    $('#fDays').style.display = e.target.value === 'WEEKLY' ? '' : 'none';
+    if (e.target.value === 'WEEKLY' && !$$('#fDays .on').length) {
+      const d = parseISO($('#fDate').value || state.day).getDay();
+      $$('#fDays button')[d].classList.add('on');
+    }
+  };
+  $$('#fDays button').forEach(b => b.onclick = () => b.classList.toggle('on'));
+  $('#fMic').onclick = () => startVoice('event');
+  $('#fCancel').onclick = closeSheet;
+  $('#fSave').onclick = saveForm;
+  if (!f.title && !f.heard) setTimeout(() => $('#fTitle') && $('#fTitle').focus(), 250);
+}
+
+function saveForm() {
+  const c = cfg();
+  const title = $('#fTitle').value.trim();
+  if (!title) { toast('חסרה כותרת'); $('#fTitle').focus(); return; }
+  const column = +($('#fCol .on') || {}).dataset.v || 0;
+  const calendarId = (c.columns[column] || {}).calendarId;
+  if (calendarId == null || calendarId < 0) { toast('לא נבחר יומן לטור הזה – בהגדרות'); return; }
+  let date = $('#fDate').value || state.day;
+  const allDay = $('#fAllDay').checked;
+  const startMin = minOf($('#fStart').value);
+  let endMin = minOf($('#fEnd').value);
+  if (endMin <= startMin) endMin = startMin + 60;
+  const repeat = $('#fRepeat').value;
+  let rrule = null, days = [];
+  if (repeat === 'DAILY') rrule = 'FREQ=DAILY';
+  if (repeat === 'MONTHLY') rrule = 'FREQ=MONTHLY';
+  if (repeat === 'WEEKLY' || repeat === 'SCHOOL') {
+    days = repeat === 'SCHOOL' ? [0, 1, 2, 3, 4] : $$('#fDays .on').map(b => +b.dataset.v);
+    if (!days.length) days = [parseISO(date).getDay()];
+    for (let i = 0; i < 7 && !days.includes(parseISO(date).getDay()); i++) date = addDays(date, 1);
+    rrule = 'FREQ=WEEKLY;WKST=SU;BYDAY=' + days.map(d => RRULE_DAY[d]).join(',');
+  }
+  const reminder = +$('#fRem').value;
+  const res = JSON.parse(A.insertEvent(JSON.stringify({ title, calendarId, date, allDay, startMin, endMin, rrule, reminder })));
+  if (!res.ok) {
+    toast('השמירה נכשלה – ייתכן שאין הרשאת עריכה ליומן הזה');
+    console.log(res.error);
+    return;
+  }
+  if ($('#fNotify').checked && c.topic) {
+    A.sendMessage(`נוסף ללוז · ${myName()}`, `${title} – ${colName(column)}\n${describeWhen(date, allDay, startMin, endMin, repeat, days)}`);
+  }
+  closeSheet();
+  toast('נשמר ✓');
+  state.day = date;
+  render();
+}
+
+function describeWhen(date, allDay, s, e, repeat, days) {
+  let t = dayLabel(date) + ' · ' + (allDay ? 'כל היום' : `${hm(s)}–${hm(e)}`);
+  if (repeat === 'DAILY') t += ' · כל יום';
+  if (repeat === 'MONTHLY') t += ' · כל חודש';
+  if (repeat === 'SCHOOL') t += ' · ימים א׳–ה׳';
+  if (repeat === 'WEEKLY') t += ' · כל שבוע (' + days.map(d => DOW_SHORT[d] + '׳').join(', ') + ')';
+  return t;
+}
+
+/* ---------- event details ---------- */
+function openEvent(e) {
+  if (!e) return;
+  const when = e.allDay ? 'כל היום' : `${clock(e.begin)}–${clock(e.end)}`;
+  openSheet(`
+    <h2>${escH(e.title)}</h2>
+    <div class="card c${e.column}"><div class="meta">
+      🗓 ${dayLabel(state.day)} · ${when}<br>👤 ${escH(colName(e.column))}
+      ${e.recurring ? '<br>🔁 אירוע חוזר' : ''}${e.location ? '<br>📍 ' + escH(e.location) : ''}
+    </div></div>
+    <div class="actions"><button class="btn" id="eOpen">עריכה ביומן</button><button class="btn" id="eRemind">תזכורת ל${escH(colName(otherIdx()))}</button></div>
+    <div class="actions" id="eDelBox"><button class="btn danger" id="eDel">מחיקה</button><button class="btn" id="eClose">סגירה</button></div>
+  `);
+  $('#eClose').onclick = closeSheet;
+  $('#eOpen').onclick = () => { A.openEvent(String(e.eventId), String(e.begin), String(e.end)); closeSheet(); };
+  $('#eRemind').onclick = () => {
+    if (!cfg().topic) return toast('צריך קוד משפחתי בהגדרות');
+    A.sendMessage(`תזכורת מ${myName()}`, `${e.title} – ${dayLabel(state.day)} ${when}`);
+    closeSheet();
+  };
+  $('#eDel').onclick = () => {
+    $('#eDelBox').innerHTML = e.recurring
+      ? `<button class="btn danger" id="dOne">רק הפעם</button><button class="btn danger" id="dAll">כל הסדרה</button><button class="btn" id="dNo">ביטול</button>`
+      : `<button class="btn danger" id="dAll">כן, למחוק</button><button class="btn" id="dNo">ביטול</button>`;
+    $('#dNo').onclick = closeSheet;
+    const del = only => {
+      const r = JSON.parse(A.deleteEvent(String(e.eventId), String(e.begin), only));
+      if (!r.ok) return toast('המחיקה נכשלה – ייתכן שאין הרשאת עריכה');
+      closeSheet(); toast('נמחק'); render();
+    };
+    $('#dAll').onclick = () => del(false);
+    if ($('#dOne')) $('#dOne').onclick = () => del(true);
+  };
+}
+
+/* ---------- messages ---------- */
+function openMessage(prefill) {
+  const c = cfg();
+  const other = colName(otherIdx());
+  if (!c.topic) {
+    openSheet(`<h2>הודעה ל${escH(other)}</h2>
+      <p>כדי לשלוח הודעות בין הטלפונים צריך להגדיר פעם אחת "קוד משפחתי" זהה בשני הטלפונים.</p>
+      <div class="actions"><button class="btn primary" id="toSet">להגדרות</button><button class="btn" id="mC">סגירה</button></div>`);
+    $('#toSet').onclick = () => openSettings(false);
+    $('#mC').onclick = closeSheet;
+    return;
+  }
+  openSheet(`<h2>הודעה ל${escH(other)}</h2>
+    <div class="line"><textarea id="msgText" placeholder="מה לכתוב?">${escH(prefill)}</textarea></div>
+    <div class="quick">${QUICK_MSGS.map(q => `<button>${escH(q)}</button>`).join('')}</div>
+    <div class="actions"><button class="btn primary" id="mSend">שליחה</button><button class="btn small" id="mMic">🎤</button><button class="btn" id="mC">ביטול</button></div>`);
+  $$('.quick button').forEach(b => b.onclick = () => { $('#msgText').value = b.textContent; });
+  $('#mMic').onclick = () => startVoice('message');
+  $('#mC').onclick = closeSheet;
+  $('#mSend').onclick = () => {
+    const t = $('#msgText').value.trim();
+    if (!t) return toast('ההודעה ריקה');
+    A.sendMessage(`הודעה מ${myName()}`, t);
+    closeSheet();
+    toast('שולח…');
+  };
+}
+window.onMessageSent = (ok, err) => toast(ok ? 'ההודעה נשלחה ✓' : 'השליחה נכשלה – בדקו אינטרנט ושהאתר ntfy.sh פתוח בסינון');
+
+/* ---------- voice ---------- */
+function startVoice(target) { state.voiceTarget = target; A.startVoice(); }
+window.onVoiceResult = (text, err) => {
+  if (!text) {
+    if (err === 'no-recognizer') toast('לא נמצא זיהוי דיבור – עדכנו את אפליקציית Google בטלפון');
+    return;
+  }
+  if (state.voiceTarget === 'message') {
+    const ta = $('#msgText');
+    if (ta) ta.value = (ta.value ? ta.value + ' ' : '') + text; else openMessage(text);
+    return;
+  }
+  openFromText(text);
+};
+function openFromText(text) {
+  const c = cfg();
+  const p = LuzParser.parse(text, new Date(), { names: c.columns.map(x => x.name), myColumn: c.myColumn });
+  openAdd({
+    title: p.title, column: p.column != null ? p.column : c.myColumn, date: p.date, allDay: p.allDay,
+    startMin: p.startMin, endMin: p.endMin, repeat: p.repeat, weekdays: p.weekdays,
+    reminder: p.reminder != null ? p.reminder : c.defaultReminder, heard: text
+  });
+}
+
+/* ---------- settings ---------- */
+function openSettings(first) {
+  const c = cfg();
+  const cals = JSON.parse(A.listCalendars());
+  const guess = i => {
+    const cur = c.columns[i].calendarId;
+    if (cur >= 0) return cur;
+    if (i === c.myColumn) { const p = cals.find(x => x.primary); return p ? p.id : -1; }
+    if (i === 2) { const f = cals.find(x => /משפח|ילד|family|kids/i.test(x.name)); return f ? f.id : -1; }
+    return -1;
+  };
+  const calOpts = sel => `<option value="-1">— לא נבחר —</option>` + cals.map(k =>
+    `<option value="${k.id}"${k.id === sel ? ' selected' : ''}>${escH(k.name)}${k.name !== k.account ? ' · ' + escH(k.account) : ''}${k.writable ? '' : ' (צפייה בלבד)'}${k.synced ? '' : ' (לא מסונכרן)'}</option>`).join('');
+  const remSel = REMINDERS.map(r => `<option value="${r[0]}"${r[0] === c.defaultReminder ? ' selected' : ''}>${r[1]}</option>`).join('');
+  const hours = [4, 5, 6, 7, 8, 9, 10].map(h => `<option value="${h}"${h === c.dayStartHour ? ' selected' : ''}>${pad(h)}:00</option>`).join('');
+
+  openSheet(`
+    <h2>${first ? 'הגדרה ראשונית' : 'הגדרות'}</h2>
+    ${first ? '<p class="help">בוחרים שם ויומן לכל אחד משלושת הטורים. את אותה הגדרה עושים גם בטלפון השני.</p>' : ''}
+    <h3>של מי הטלפון הזה?</h3>
+    <div class="seg" id="sMe">${[0, 1].map(i => `<button data-v="${i}" class="${c.myColumn === i ? 'on' : ''}">${escH(colName(i))}</button>`).join('')}</div>
+
+    <h3>הטורים</h3>
+    ${[0, 1, 2].map(i => `<div class="card c${i}">
+      <label class="f" style="margin-top:0">שם הטור</label><input type="text" id="sName${i}" value="${escH(colName(i))}">
+      <label class="f">יומן</label><select id="sCal${i}">${calOpts(guess(i))}</select></div>`).join('')}
+    ${cals.length ? '' : '<p class="help">⚠ לא נמצאו יומנים בטלפון. ודאו שאפליקציית Google Calendar מותקנת ומסונכרנת.</p>'}
+
+    <h3>הודעות בין הטלפונים</h3>
+    <p class="help">שני הטלפונים צריכים את אותו קוד. יוצרים קוד באחד, משתפים (למשל בוואטסאפ) ומדביקים בשני.</p>
+    <input type="text" id="sTopic" class="code" value="${escH(c.topic)}" placeholder="קוד משפחתי">
+    <div class="actions" style="margin-top:8px">
+      <button class="btn small" id="sNew">קוד חדש</button><button class="btn small" id="sShare">שיתוף הקוד</button><button class="btn small" id="sTest">הודעת בדיקה</button>
+    </div>
+    <label class="check"><input type="checkbox" id="sNtfy" ${c.usesNtfyApp ? 'checked' : ''}> מקבלים הודעות דרך אפליקציית ntfy (מיידי)</label>
+    <p class="help" style="margin-top:-6px">בלי ntfy ההודעות נבדקות כל ~15 דקות ובכל פתיחה של האפליקציה.</p>
+
+    <h3>התראות</h3>
+    <label class="check"><input type="checkbox" id="sMorning" ${c.morningEnabled ? 'checked' : ''}> סיכום בוקר של הלוז</label>
+    <div class="line"><div><label class="f" style="margin-top:0">שעת הסיכום</label><input type="time" id="sMorningTime" value="${hm(c.morningMinutes)}"></div>
+      <div><label class="f" style="margin-top:0">תזכורת לאירוע חדש</label><select id="sRem">${remSel}</select></div></div>
+    <label class="f">הלוח מתחיל בשעה</label><select id="sStart">${hours}</select>
+
+    <details><summary>איך מחברים את היומנים של שנינו?</summary><div class="help">
+      <ol>
+        <li>במחשב, בכתובת calendar.google.com: ליד היומן שלך ← ⋮ ← „הגדרות ושיתוף” ← „שיתוף עם אנשים מסוימים” ← מוסיפים את המייל של בן/בת הזוג עם ההרשאה „ביצוע שינויים באירועים”. עושים אותו דבר גם מהחשבון השני.</li>
+        <li>ליומן הילדים והמשפחה: „יומנים אחרים” ← ＋ ← „יצירת יומן חדש” בשם „משפחה”, ומשתפים אותו באותה דרך.</li>
+        <li>בטלפון, באפליקציית יומן Google: תפריט ← הגדרות ← בחשבון שלכם מסמנים שהיומנים המשותפים מסונכרנים ומוצגים.</li>
+        <li>חוזרים לכאן ובוחרים יומן לכל טור.</li>
+      </ol></div></details>
+
+    <div class="actions"><button class="btn primary" id="sSave">שמירה</button>${first ? '' : '<button class="btn" id="sCancel">ביטול</button>'}</div>
+    <div class="foot">גרסת אפליקציה ${escH(A.appVersion())} · ${A.isLocalCopy() ? 'עותק שמור (האתר לא נגיש כרגע)' : 'מחובר לעדכונים'}<br>
+      <button class="btn small" id="sReload" style="margin-top:8px">בדיקת עדכונים</button></div>
+  `, first ? () => toast('צריך לשמור את ההגדרות') : null);
+
+  $$('#sMe button').forEach(b => b.onclick = () => { $$('#sMe button').forEach(x => x.classList.remove('on')); b.classList.add('on'); });
+  [0, 1].forEach(i => $('#sName' + i).oninput = e => { $$('#sMe button')[i].textContent = e.target.value || '—'; });
+  $('#sNew').onclick = () => { $('#sTopic').value = A.newTopic(); };
+  $('#sShare').onclick = () => {
+    const t = $('#sTopic').value.trim();
+    if (!t) return toast('קודם יוצרים קוד');
+    A.share(`הקוד המשפחתי ללוז:\n${t}\n\nבאפליקציה „לוז משפחתי” ← הגדרות ← מדביקים בשדה „קוד משפחתי” ← שמירה.`);
+  };
+  $('#sTest').onclick = () => {
+    collectSettings();
+    if (!cfg().topic) return toast('קודם יוצרים קוד');
+    A.sendMessage('בדיקה', `הודעת בדיקה מ${myName()} ✓`);
+    toast('שולח הודעת בדיקה…');
+  };
+  $('#sSave').onclick = () => { collectSettings(); closeSheet(); toast('נשמר ✓'); state.scrolledFor = null; render(); handleLaunch(); };
+  if ($('#sCancel')) $('#sCancel').onclick = closeSheet;
+  $('#sReload').onclick = () => { toast('טוען מחדש…'); A.reloadApp(); };
+}
+
+function collectSettings() {
+  const me = +(($('#sMe .on') || {}).dataset || {}).v || 0;
+  saveCfg({
+    columns: [0, 1, 2].map(i => ({ name: $('#sName' + i).value.trim(), calendarId: +$('#sCal' + i).value })),
+    myColumn: me,
+    topic: $('#sTopic').value.trim(),
+    usesNtfyApp: $('#sNtfy').checked,
+    morningEnabled: $('#sMorning').checked,
+    morningMinutes: minOf($('#sMorningTime').value || '06:30'),
+    defaultReminder: +$('#sRem').value,
+    dayStartHour: +$('#sStart').value
+  });
+}
+
+/* ---------- launches from widget / share ---------- */
+function handleLaunch() {
+  let a = {};
+  try { a = JSON.parse(A.consumeLaunchAction() || '{}'); } catch (e) { }
+  if (!a.action || !cfg().configured) return;
+  if (a.action === 'voice') startVoice('event');
+  else if (a.action === 'add') openAdd({});
+  else if (a.action === 'message') openMessage('');
+  else if (a.action === 'text' && a.text) openFromText(a.text);
+}
+window.onLaunchAction = () => { if (A.hasPermission()) handleLaunch(); };
+window.onAppResume = () => {
+  if (!state.cfg || !A.hasPermission()) return;
+  state.cfg = JSON.parse(A.getConfig());
+  if ($('#overlay').classList.contains('hidden')) render();
+};
+
+/* ---------- demo bridge (plain browser) ---------- */
+function makeDemoBridge() {
+  let conf = {
+    columns: [{ name: 'אבא', calendarId: 1 }, { name: 'אמא', calendarId: 2 }, { name: 'ילדים ומשפחה', calendarId: 3 }],
+    myColumn: 0, topic: '', usesNtfyApp: false, morningEnabled: true, morningMinutes: 390, defaultReminder: 15,
+    dayStartHour: 6, configured: true, extra: {}
+  };
+  const at = (h, m) => { const d = parseISO(state.day || todayISO()); d.setHours(h, m || 0, 0, 0); return d.getTime(); };
+  return {
+    appVersion: () => 'demo', isLocalCopy: () => false, hasPermission: () => true, canNotify: () => true,
+    getConfig: () => JSON.stringify(conf),
+    setConfig: j => { conf = Object.assign(conf, JSON.parse(j)); return JSON.stringify(conf); },
+    requestPermissions: () => { }, listCalendars: () => JSON.stringify([
+      { id: 1, name: 'אבא', account: 'abba@gmail.com', writable: true, primary: true, synced: true },
+      { id: 2, name: 'אמא', account: 'ima@gmail.com', writable: true, primary: false, synced: true },
+      { id: 3, name: 'משפחה', account: 'abba@gmail.com', writable: true, primary: false, synced: true }]),
+    getEvents: () => JSON.stringify([
+      { eventId: 1, title: 'שיעור', begin: at(6, 15), end: at(7), allDay: false, column: 0, recurring: true },
+      { eventId: 2, title: 'עבודה', begin: at(8), end: at(16), allDay: false, column: 0, recurring: true },
+      { eventId: 3, title: 'הסעה לגן', begin: at(7, 30), end: at(8), allDay: false, column: 1, recurring: true },
+      { eventId: 4, title: 'חוג שחייה', begin: at(16), end: at(17), allDay: false, column: 2, recurring: true },
+      { eventId: 5, title: 'רופא שיניים', begin: at(10), end: at(11), allDay: false, column: 1, recurring: false },
+      { eventId: 6, title: 'ארוחת ערב אצל סבא', begin: at(19), end: at(21), allDay: false, column: 2, recurring: false },
+      { eventId: 7, title: 'יום הולדת לנועה', begin: at(0), end: at(0) + 864e5, allDay: true, column: 2, recurring: false }]),
+    insertEvent: () => JSON.stringify({ ok: true, id: 9 }), deleteEvent: () => JSON.stringify({ ok: true }),
+    openEvent: () => toast('בטלפון ייפתח יומן Google'),
+    startVoice: () => {
+      const t = prompt('הדגמה – מה הייתם אומרים?', 'כל יום שלישי חוג ב16:00 של הילדים');
+      setTimeout(() => window.onVoiceResult(t || ''), 50);
+    },
+    sendMessage: () => setTimeout(() => window.onMessageSent(true, ''), 300),
+    newTopic: () => 'luz-demo' + Math.random().toString(36).slice(2, 10),
+    share: () => toast('בטלפון ייפתח חלון שיתוף'), toast: t => toast(t),
+    consumeLaunchAction: () => '{}', refreshWidget: () => { }, reloadApp: () => location.reload(), openUrl: u => window.open(u)
+  };
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
