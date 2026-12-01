@@ -597,6 +597,7 @@ function renderList(keepInput) {
       <button class="box" data-act="toggle">${i.done ? '✓' : ''}</button>
       <div class="txt" data-act="toggle">${escH(i.text)}</div>
       ${i.owner != null ? `<span class="who c${i.owner}">${escH(colName(i.owner))}</span>` : ''}
+      <button class="edit" data-act="edit" aria-label="עריכה">✎</button>
       <button class="del" data-act="del" aria-label="מחיקה">×</button></div>`;
   const open = l.items.map((i, idx) => [i, idx]).filter(x => !x[0].done);
   const done = l.items.map((i, idx) => [i, idx]).filter(x => x[0].done);
@@ -643,11 +644,46 @@ function listClick(e) {
   if (act === 'add') return submitAdder();
   if (act === 'owner') { state.owner = b.dataset.o === '' ? null : +b.dataset.o; return renderList(); }
   if (act === 'toggle' && target) { listOp(key, items => { const i = items.find(x => same(x, target)); if (i) i.done = !i.done; }); return renderList(); }
+  if (act === 'edit' && target) return openEditItem(key, target);
   if (act === 'del' && target) { listOp(key, items => { const k = items.findIndex(x => same(x, target)); if (k >= 0) items.splice(k, 1); }); return renderList(); }
   if (act === 'clear') { listOp(key, items => { for (let k = items.length - 1; k >= 0; k--) if (items[k].done) items.splice(k, 1); }); return renderList(); }
   const openItems = (cur || []).filter(i => !i.done).map(i => '• ' + i.text + (i.owner != null ? ` (${colName(i.owner)})` : '')).join('\n');
   if (act === 'send') { A.sendMessage(`${LISTS[key].title} · ${myName()}`, openItems); toast('שולח…'); }
   if (act === 'share') A.share(`${LISTS[key].title}:\n${openItems}`);
+}
+
+function openEditItem(key, item) {
+  const def = LISTS[key];
+  let owner = item.owner;
+  openSheet(`<h2>עריכה – ${escH(def.title)}</h2>
+    <input type="text" id="eiText" value="${escH(item.text)}">
+    ${def.owners ? `<label class="f">של מי</label><div class="owners" style="margin:0">${[[null, 'כללי'], [0, colName(0)], [1, colName(1)], [2, colName(2)]].map(o =>
+      `<button data-o="${o[0] == null ? '' : o[0]}" class="${o[0] == null ? '' : 'c' + o[0]}${owner === o[0] ? ' on' : ''}">${escH(o[1])}</button>`).join('')}</div>` : ''}
+    <label class="check"><input type="checkbox" id="eiDone" ${item.done ? 'checked' : ''}> ${def.doneLabel === 'נקנו' ? 'נקנה' : 'בוצע'}</label>
+    <div class="actions"><button class="btn primary" id="eiSave">שמירה</button><button class="btn danger" id="eiDel">מחיקה</button><button class="btn" id="eiCancel">ביטול</button></div>`);
+  $$('#sheet .owners button').forEach(b => b.onclick = () => {
+    $$('#sheet .owners button').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    owner = b.dataset.o === '' ? null : +b.dataset.o;
+  });
+  const inp = $('#eiText');
+  setTimeout(() => { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }, 200);
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); $('#eiSave').click(); } };
+  $('#eiCancel').onclick = closeSheet;
+  $('#eiDel').onclick = () => {
+    listOp(key, items => { const k = items.findIndex(x => x.text === item.text); if (k >= 0) items.splice(k, 1); });
+    closeSheet(); renderList(); toast('נמחק');
+  };
+  $('#eiSave').onclick = () => {
+    const t = inp.value.trim();
+    if (!t) return toast('הטקסט ריק');
+    const done = $('#eiDone').checked;
+    listOp(key, items => {
+      const i = items.find(x => x.text === item.text);
+      if (i) { i.text = t; i.owner = def.owners ? owner : null; i.done = done; }
+      else items.unshift({ text: t, owner: def.owners ? owner : null, done });
+    });
+    closeSheet(); renderList(); toast('עודכן ✓');
+  };
 }
 
 function updateBadges() {

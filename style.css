@@ -157,6 +157,7 @@ summary { font-weight: 700; color: var(--navy); }
 .item .who { font-size: 12px; border-radius: 999px; padding: 2px 8px; }
 .item .who.c0 { background: var(--c0bg); color: var(--c0); } .item .who.c1 { background: var(--c1bg); color: var(--c1); } .item .who.c2 { background: var(--c2bg); color: var(--c2); }
 .item .del { color: #9AA3AF; font-size: 20px; padding: 0 4px; }
+.item .edit { color: #9AA3AF; font-size: 17px; padding: 0 4px; }
 .sec { font-size: 13px; color: var(--muted); margin: 14px 4px 6px; }
 .list-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .list-actions .btn { flex: 1 1 40%; font-size: 14px; padding: 11px 8px; }
