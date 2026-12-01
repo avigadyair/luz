@@ -52,11 +52,11 @@
     const sa = stem(a), sb = stem(b);
     return sa.length >= 3 && sb.length >= 3 && (sa === sb || ((sb.startsWith(sa) || sa.startsWith(sb)) && Math.abs(a.length - b.length) <= 3));
   }
-  function resolveColumn(word, cols) {
+  function resolveColumn(word, cols, exact) {
     const cands = [word];
     let w = word;
     for (let k = 0; k < 2; k++) if (/^[ולבמשה]/.test(w) && w.length > 3) { w = w.slice(1); cands.push(w); }
-    for (const c of cands) for (let i = 0; i < cols.length; i++) if (cols[i].some(a => wordMatches(c, a))) return i;
+    for (const c of cands) for (let i = 0; i < cols.length; i++) if (cols[i].some(a => exact ? a === c : wordMatches(c, a))) return i;
     return null;
   }
 
@@ -146,7 +146,7 @@
     if (r.column === null) {
       // a user-defined alias (e.g. a child's name: "חוג לרני") anywhere in the sentence; it stays in the title
       for (const w of s.split(/\s+/).filter(Boolean)) {
-        const c = resolveColumn(w.replace(/["'.,]/g, ''), userAliases);
+        const c = resolveColumn(w.replace(/["'.,]/g, ''), userAliases, true);
         if (c !== null) { r.column = c; break; }
       }
     }
