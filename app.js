@@ -40,10 +40,15 @@ function otherIdx() { return cfg().myColumn === 0 ? 1 : 0; }
 function saveCfg(partial) { state.cfg = JSON.parse(A.setConfig(JSON.stringify(partial))); }
 
 /* ---------- boot ---------- */
-const FONTS = [['heebo', 'היבו'], ['rubik', 'רוביק'], ['assistant', 'אסיסטנט + סקולר'], ['varela', 'ורלה עגול']];
+const FONTS = [['heebo', 'היבו'], ['rubik', 'רוביק'], ['assistant', 'אסיסטנט + סקולר'], ['varela', 'ורלה עגול'],
+  ['frank', 'פרנק רוהל'], ['david', 'דוד'], ['miriam', 'מרים'], ['alef', 'אלף']];
+const SIZES = [['s', 'קטן', 0.9], ['m', 'רגיל', 1], ['l', 'גדול', 1.15], ['xl', 'גדול מאוד', 1.3]];
+const ext = () => (cfg() && cfg().extra) || {};
 function applyFont() {
   const q = (location.search.match(/[?&]font=(\w+)/) || [])[1];
-  document.documentElement.dataset.font = q || (cfg().extra && cfg().extra.font) || 'heebo';
+  document.documentElement.dataset.font = q || ext().font || 'heebo';
+  const z = (SIZES.find(x => x[0] === ext().appSize) || SIZES[1])[2];
+  document.documentElement.style.zoom = z;
 }
 function boot() {
   state.day = todayISO();
@@ -406,6 +411,10 @@ function openSettings(first) {
     <h3>מראה</h3>
     <label class="f" style="margin-top:0">גופן</label>
     <select id="sFont">${FONTS.map(f => `<option value="${f[0]}"${f[0] === document.documentElement.dataset.font ? ' selected' : ''}>${f[1]}</option>`).join('')}</select>
+    <p class="help" style="margin:4px 0 0">הגופן חל גם על הווידג'ט.</p>
+    <div class="line"><div><label class="f">גודל טקסט באפליקציה</label><select id="sAppSize">${SIZES.map(x => `<option value="${x[0]}"${x[0] === (ext().appSize || 'm') ? ' selected' : ''}>${x[1]}</option>`).join('')}</select></div>
+      <div><label class="f">גודל טקסט בווידג'ט</label><select id="sWidgetSize">${SIZES.map(x => `<option value="${x[0]}"${x[0] === (ext().widgetSize || 'm') ? ' selected' : ''}>${x[1]}</option>`).join('')}</select></div></div>
+    <p class="help" style="margin:4px 0 0">את גודל הווידג'ט עצמו משנים במסך הבית: לחיצה ארוכה עליו ← גרירת המסגרת.</p>
 
     <details><summary>איך מחברים את היומנים של שנינו?</summary><div class="help">
       <ol>
@@ -436,6 +445,7 @@ function openSettings(first) {
   };
   $('#sSave').onclick = () => { collectSettings(); closeSheet(); toast('נשמר ✓'); state.scrolledFor = null; render(); handleLaunch(); };
   if ($('#sCancel')) $('#sCancel').onclick = closeSheet;
+  $('#sFont').onchange = e => { document.documentElement.dataset.font = e.target.value; };
   $('#sReload').onclick = () => { toast('טוען מחדש…'); A.reloadApp(); };
 }
 
@@ -450,7 +460,7 @@ function collectSettings() {
     morningMinutes: minOf($('#sMorningTime').value || '06:30'),
     defaultReminder: +$('#sRem').value,
     dayStartHour: +$('#sStart').value,
-    extra: Object.assign({}, cfg().extra || {}, { font: $('#sFont').value })
+    extra: Object.assign({}, ext(), { font: $('#sFont').value, appSize: $('#sAppSize').value, widgetSize: $('#sWidgetSize').value })
   });
   applyFont();
 }

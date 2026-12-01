@@ -4,11 +4,23 @@
 @font-face { font-family: 'Rubik'; src: url('fonts/rubik-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Assistant'; src: url('fonts/assistant-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
 @font-face { font-family: 'Assistant'; src: url('fonts/assistant-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Frank Ruhl Libre'; src: url('fonts/frank-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Frank Ruhl Libre'; src: url('fonts/frank-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'David Libre'; src: url('fonts/david-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'David Libre'; src: url('fonts/david-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Miriam Libre'; src: url('fonts/miriam-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Miriam Libre'; src: url('fonts/miriam-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Alef'; src: url('fonts/alef-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'Alef'; src: url('fonts/alef-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Varela Round'; src: url('fonts/varela-400.woff2') format('woff2'); font-weight: 400 700; font-display: swap; }
 @font-face { font-family: 'Secular One'; src: url('fonts/secular-400.woff2') format('woff2'); font-weight: 400 700; font-display: swap; }
 :root { --font: 'Heebo'; --font-head: 'Heebo'; }
 :root[data-font=rubik] { --font: 'Rubik'; --font-head: 'Rubik'; }
 :root[data-font=assistant] { --font: 'Assistant'; --font-head: 'Secular One'; }
+:root[data-font=frank] { --font: 'Frank Ruhl Libre'; --font-head: 'Frank Ruhl Libre'; }
+:root[data-font=david] { --font: 'David Libre'; --font-head: 'David Libre'; }
+:root[data-font=miriam] { --font: 'Miriam Libre'; --font-head: 'Miriam Libre'; }
+:root[data-font=alef] { --font: 'Alef'; --font-head: 'Alef'; }
 :root[data-font=varela] { --font: 'Varela Round'; --font-head: 'Varela Round'; }
 :root {
   --navy: #1F3A5F; --bg: #F4F6FA; --card: #fff; --line: #E4E8EF; --muted: #6B7280; --gold: #F2B705;
