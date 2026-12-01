@@ -115,7 +115,8 @@ function render() {
   const chip = x => {
     const e = x.e;
     const t = e.allDay ? '' : (new Date(e.begin).getMinutes() || e.end - e.begin !== 3600000 ? `<small>${clock(e.begin)}–${clock(e.end)}</small>` : '');
-    return `<button class="chip c${e.column}" data-i="${x.i}">${escH(e.title)}${e.recurring ? ' 🔁' : ''}${t}</button>`;
+    const st = e.color ? ` style="background:${e.color}2e;border-inline-start-color:${e.color}"` : '';
+    return `<button class="chip c${e.column}"${st} data-i="${x.i}">${escH(e.title)}${e.recurring ? ' 🔁' : ''}${t}</button>`;
   };
   const cells = (list, h) => [0, 1, 2].map(col =>
     `<div class="cell" data-col="${col}" data-h="${h}">${list.filter(x => x.e.column === col).map(chip).join('')}</div>`).join('');
@@ -164,6 +165,26 @@ window.onBack = () => {
   return true;
 };
 
+/* ---------- event colors (Google's event colors; needs app version with listEventColors) ---------- */
+const COLOR_NAMES = { '1': 'לבנדר', '2': 'מרווה', '3': 'ענבים', '4': 'פלמינגו', '5': 'בננה', '6': 'מנדרינה', '7': 'טווס', '8': 'גרפיט', '9': 'אוכמניות', '10': 'בזיליקום', '11': 'עגבנייה' };
+const colorCache = {};
+function eventColors(calId) {
+  if (typeof A.listEventColors !== 'function' || calId == null || calId < 0) return [];
+  if (!colorCache[calId]) { try { colorCache[calId] = JSON.parse(A.listEventColors(String(calId))); } catch (e) { colorCache[calId] = []; } }
+  return colorCache[calId];
+}
+function colorRow(id, calId, selectedHex, col) {
+  const list = eventColors(calId);
+  if (!list.length) return '';
+  const sel = (selectedHex || '').toUpperCase();
+  return `<label class="f">צבע</label><div class="colors" id="${id}">
+    <button data-k="" class="sw def c${col}${!sel ? ' on' : ''}" title="ברירת מחדל"></button>
+    ${list.map(c => `<button data-k="${c.key}" class="sw${c.color.toUpperCase() === sel ? ' on' : ''}" style="background:${c.color}" title="${COLOR_NAMES[c.key] || ''}"></button>`).join('')}</div>`;
+}
+function bindColorRow(id, onPick) {
+  $$('#' + id + ' .sw').forEach(b => b.onclick = () => { $$('#' + id + ' .sw').forEach(x => x.classList.remove('on')); b.classList.add('on'); if (onPick) onPick(b.dataset.k); });
+}
+
 /* ---------- add event ---------- */
 function openAdd(pre) {
   const c = cfg();
@@ -209,6 +230,7 @@ function openAdd(pre) {
     </div>
     <label class="f">תזכורת</label>
     <select id="fRem">${remOpts.map(r => `<option value="${r[0]}"${r[0] === f.reminder ? ' selected' : ''}>${r[1]}</option>`).join('')}</select>
+    <div id="fColorBox">${colorRow('fColor', (c.columns[f.column] || {}).calendarId, null, f.column)}</div>
     <label class="check"><input type="checkbox" id="fNotify" ${notifyDefault ? 'checked' : ''}> לשלוח הודעה ל${escH(colName(otherIdx()))}</label>
     <div class="actions"><button class="btn primary" id="fSave">שמירה</button><button class="btn" id="fCancel">ביטול</button></div>
   `);
@@ -216,7 +238,10 @@ function openAdd(pre) {
   $$('#fCol button').forEach(b => b.onclick = () => {
     $$('#fCol button').forEach(x => x.classList.remove('on')); b.classList.add('on');
     $('#fNotify').checked = +b.dataset.v !== cfg().myColumn;
+    $('#fColorBox').innerHTML = colorRow('fColor', (cfg().columns[+b.dataset.v] || {}).calendarId, null, +b.dataset.v);
+    bindColorRow('fColor');
   });
+  bindColorRow('fColor');
   $('#fAllDay').onchange = e => { $('#fTimes').style.display = e.target.checked ? 'none' : ''; };
   $('#fStart').onchange = () => {
     const s = minOf($('#fStart').value), e = minOf($('#fEnd').value);
@@ -259,7 +284,8 @@ function saveForm() {
     rrule = 'FREQ=WEEKLY;WKST=SU;BYDAY=' + days.map(d => RRULE_DAY[d]).join(',');
   }
   const reminder = +$('#fRem').value;
-  const res = JSON.parse(A.insertEvent(JSON.stringify({ title, calendarId, date, allDay, startMin, endMin, rrule, reminder })));
+  const colorKey = ($('#fColor .sw.on') || { dataset: {} }).dataset.k || null;
+  const res = JSON.parse(A.insertEvent(JSON.stringify({ title, calendarId, date, allDay, startMin, endMin, rrule, reminder, colorKey })));
   if (!res.ok) {
     toast('השמירה נכשלה – ייתכן שאין הרשאת עריכה ליומן הזה');
     console.log(res.error);
@@ -293,10 +319,17 @@ function openEvent(e) {
       🗓 ${dayLabel(state.day)} · ${when}<br>👤 ${escH(colName(e.column))}
       ${e.recurring ? '<br>🔁 אירוע חוזר' : ''}${e.location ? '<br>📍 ' + escH(e.location) : ''}
     </div></div>
+    ${colorRow('eColor', e.calendarId, e.color, e.column)}
     <div class="actions"><button class="btn" id="eOpen">עריכה ביומן</button><button class="btn" id="eRemind">תזכורת ל${escH(colName(otherIdx()))}</button></div>
     <div class="actions" id="eDelBox"><button class="btn danger" id="eDel">מחיקה</button><button class="btn" id="eClose">סגירה</button></div>
   `);
   $('#eClose').onclick = closeSheet;
+  bindColorRow('eColor', key => {
+    const r = JSON.parse(A.setEventColor(String(e.eventId), key || ''));
+    if (!r.ok) return toast('לא ניתן לשנות צבע לאירוע הזה');
+    toast(e.recurring ? 'הצבע עודכן לכל הסדרה ✓' : 'הצבע עודכן ✓');
+    setTimeout(render, 300);
+  });
   $('#eOpen').onclick = () => { A.openEvent(String(e.eventId), String(e.begin), String(e.end)); closeSheet(); };
   $('#eRemind').onclick = () => {
     if (!cfg().topic) return toast('צריך קוד משפחתי בהגדרות');
@@ -739,6 +772,8 @@ function makeDemoBridge() {
       { eventId: 5, title: 'רופא שיניים', begin: at(10), end: at(11), allDay: false, column: 1, recurring: false },
       { eventId: 6, title: 'ארוחת ערב אצל סבא', begin: at(19), end: at(21), allDay: false, column: 2, recurring: false },
       { eventId: 7, title: 'יום הולדת לנועה', begin: at(0), end: at(0) + 864e5, allDay: true, column: 2, recurring: false }]),
+    listEventColors: () => JSON.stringify([['1', '#7986CB'], ['2', '#33B679'], ['3', '#8E24AA'], ['4', '#E67C73'], ['5', '#F6BF26'], ['6', '#F4511E'], ['7', '#039BE5'], ['8', '#616161'], ['9', '#3F51B5'], ['10', '#0B8043'], ['11', '#D50000']].map(x => ({ key: x[0], color: x[1] }))),
+    setEventColor: () => JSON.stringify({ ok: true }),
     getNote: k => JSON.stringify({ ok: true, text: demoNotes[k] || '' }),
     setNote: (k, t) => { demoNotes[k] = t; return JSON.stringify({ ok: true }); },
     insertEvent: () => JSON.stringify({ ok: true, id: 9 }), deleteEvent: () => JSON.stringify({ ok: true }),

@@ -162,3 +162,10 @@ summary { font-weight: 700; color: var(--navy); }
 .list-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .list-actions .btn { flex: 1 1 40%; font-size: 14px; padding: 11px 8px; }
 .list-empty { text-align: center; color: var(--muted); padding: 30px 10px; line-height: 1.7; }
+
+/* event colors */
+.colors { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 2px; }
+.colors .sw { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 1px #D5DBE5; }
+.colors .sw.on { box-shadow: 0 0 0 3px var(--navy); }
+.colors .sw.def { background: linear-gradient(135deg, #fff 45%, #D5DBE5 45%, #D5DBE5 55%, #fff 55%); }
+.colors .sw.def.c0 { background: var(--c0bg); } .colors .sw.def.c1 { background: var(--c1bg); } .colors .sw.def.c2 { background: var(--c2bg); }
