@@ -44,6 +44,8 @@ const FONTS = [['heebo', 'היבו'], ['rubik', 'רוביק'], ['assistant', 'א
   ['frank', 'פרנק רוהל'], ['david', 'דוד'], ['miriam', 'מרים'], ['alef', 'אלף']];
 const SIZES = [['s', 'קטן', 0.9], ['m', 'רגיל', 1], ['l', 'גדול', 1.15], ['xl', 'גדול מאוד', 1.3]];
 const ext = () => (cfg() && cfg().extra) || {};
+const aliases = () => [0, 1, 2].map(i => ((ext().aliases || [])[i] || []));
+const parseOpts = () => ({ names: cfg().columns.map(x => x.name), myColumn: cfg().myColumn, aliases: aliases() });
 function applyFont() {
   const q = (location.search.match(/[?&]font=(\w+)/) || [])[1];
   document.documentElement.dataset.font = q || ext().font || 'heebo';
@@ -364,7 +366,7 @@ window.onVoiceResult = (text, err) => {
 };
 function openFromText(text) {
   const c = cfg();
-  const p = LuzParser.parse(text, new Date(), { names: c.columns.map(x => x.name), myColumn: c.myColumn });
+  const p = LuzParser.parse(text, new Date(), parseOpts());
   openAdd({
     title: p.title, column: p.column != null ? p.column : c.myColumn, date: p.date, allDay: p.allDay,
     startMin: p.startMin, endMin: p.endMin, repeat: p.repeat, weekdays: p.weekdays,
@@ -397,6 +399,7 @@ function openSettings(first) {
     <h3>הטורים</h3>
     ${[0, 1, 2].map(i => `<div class="card c${i}">
       <label class="f" style="margin-top:0">שם הטור</label><input type="text" id="sName${i}" value="${escH(colName(i))}">
+      <label class="f">כינויים לזיהוי בהקלטה (מופרדים בפסיק)</label><input type="text" id="sAlias${i}" value="${escH(aliases()[i].join(', '))}" placeholder="${i === 2 ? 'למשל: שמות הילדים' : 'למשל: שם פרטי'}">
       <label class="f">יומן ראשי (לשם נוספים אירועים חדשים)</label><select id="sCal${i}">${calOpts(guess(i))}</select>
       <details style="margin:8px 0 0"><summary style="font-weight:600;font-size:14px">יומנים נוספים בטור הזה (${(c.columns[i].extraIds || []).length})</summary>
         ${cals.map(k => `<label class="check" style="margin:6px 0"><input type="checkbox" class="sExtra${i}" value="${k.id}"${(c.columns[i].extraIds || []).includes(k.id) ? ' checked' : ''}> ${escH(k.name)}${k.name !== k.account ? ' · ' + escH(k.account) : ''}</label>`).join('') || '<p class="help">לא נמצאו יומנים</p>'}
@@ -470,7 +473,7 @@ function collectSettings() {
     morningMinutes: minOf($('#sMorningTime').value || '06:30'),
     defaultReminder: +$('#sRem').value,
     dayStartHour: +$('#sStart').value,
-    extra: Object.assign({}, ext(), { font: $('#sFont').value, appSize: $('#sAppSize').value, widgetSize: $('#sWidgetSize').value })
+    extra: Object.assign({}, ext(), { aliases: [0, 1, 2].map(i => $('#sAlias' + i).value.split(/[,،]/).map(x => x.trim()).filter(Boolean)), font: $('#sFont').value, appSize: $('#sAppSize').value, widgetSize: $('#sWidgetSize').value })
   });
   applyFont();
 }
@@ -560,9 +563,10 @@ function addToList(key, text, owner) {
   else {
     let o = owner != null ? owner : null, t = text;
     if (o == null) {
-      const p = LuzParser.parse(text, new Date(), { names: cfg().columns.map(c => c.name), myColumn: cfg().myColumn });
-      const explicit = /(?<![א-ת])(?:של|ל|בשביל)\s?(?:ה)?(?:אבא|אמא|אשתי|בעלי|ילדים)|שלי/.test(text) || cfg().columns.some(c => text.includes(c.name));
+      const p = LuzParser.parse(text, new Date(), parseOpts());
+      const explicit = /(?<![א-ת])(?:של|ל|בשביל)\s?(?:ה)?(?:אבא|אמא|אשתי|בעלי|ילדים)|שלי|טור|יומן/.test(text) || cfg().columns.some(c => text.includes(c.name)) || aliases().some(a => a.some(x => text.includes(x)));
       if (explicit && p.column != null) o = p.column;
+      t = t.replace(/(?<![א-ת])(?:ל|ב|של)?(?:ה)?(?:טור|יומן)\s(?:של\s)?\S+/, ' ');
       cfg().columns.forEach(c => { t = t.replace(new RegExp(`(?<![א-ת])(?:של|ל|בשביל)\\s?(?:ה)?${c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![א-ת])`), ' '); });
       t = t.replace(/(?<![א-ת])(?:לאשתי|לבעלי|של אשתי|של בעלי|שלי)(?![א-ת])/g, ' ');
     }

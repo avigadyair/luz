@@ -44,6 +44,22 @@
     return addDays(today, diff);
   }
 
+  // ---- fuzzy column matching ----
+  function stem(w) { return w.replace(/^ה/, '').replace(/(יות|ים|ות|ית|י|ה)$/, ''); }
+  function wordMatches(word, alias) {
+    const a = alias.replace(/^ה/, ''), b = word.replace(/^ה/, '');
+    if (a === b) return true;
+    const sa = stem(a), sb = stem(b);
+    return sa.length >= 3 && sb.length >= 3 && (sa === sb || ((sb.startsWith(sa) || sa.startsWith(sb)) && Math.abs(a.length - b.length) <= 3));
+  }
+  function resolveColumn(word, cols) {
+    const cands = [word];
+    let w = word;
+    for (let k = 0; k < 2; k++) if (/^[ולבמשה]/.test(w) && w.length > 3) { w = w.slice(1); cands.push(w); }
+    for (const c of cands) for (let i = 0; i < cols.length; i++) if (cols[i].some(a => wordMatches(c, a))) return i;
+    return null;
+  }
+
   function normalize(t) {
     return String(t || '')
       .replace(/[״“”]/g, '"').replace(/[׳’‘`]/g, "'").replace(/[–—]/g, '-')
@@ -70,6 +86,7 @@
   }
 
   function toMin(tm, period) {
+    if (tm.abs) return tm.h * 60 + tm.m;
     let h = tm.h;
     if (h === 24) h = 0;
     if (h >= 1 && h <= 12) {
@@ -86,6 +103,7 @@
     const names = opts.names || ['אבא', 'אמא', 'ילדים ומשפחה'];
     const my = opts.myColumn || 0;
     const other = my === 0 ? 1 : 0;
+    const now = opts.now || (today instanceof Date ? today : new Date());
     today = dayOnly(today || new Date());
     let s = ' ' + normalize(input) + ' ';
     const r = {
@@ -102,6 +120,20 @@
     }
 
     // ---- whose column ----
+    const userAliases = [0, 1, 2].map(i => ((opts.aliases || [])[i] || []).map(x => String(x).trim()).filter(x => x.length > 1));
+    const BUILTIN = [[], [], ['משפחה', 'ילדים', 'ילד', 'ילדה', 'כולם', 'קטנים', 'בית']];
+    BUILTIN[my] = BUILTIN[my].concat(['שלי', 'אני', 'עצמי']);
+    BUILTIN[other] = BUILTIN[other].concat(['אשתי', 'אישתי', 'בעלי', 'אשה', 'בעל']);
+    const cols = [0, 1, 2].map(i => String(names[i] || '').split(/\s+/).map(x => x.replace(/^ו/, ''))
+      .filter(x => x.length > 1).concat(BUILTIN[i], userAliases[i]));
+    // explicit: "לטור המשפחתי", "ביומן של אמא", "ללוח של הילדים"
+    {
+      const m = s.match(R(`${B0}(?:ל|ב|של|אל)?(?:ה)?(?:טור|יומן|לוח|לו"ז|לוז|עמודה)\\s(?:של\\s)?([א-ת"'-]+)(?:\\s(?:ו)?(?:ה)?(?:משפחה|ילדים))?`));
+      if (m) {
+        const c = resolveColumn(m[1], cols);
+        if (c !== null) { r.column = c; s = s.slice(0, m.index) + ' ' + s.slice(m.index + m[0].length); }
+      }
+    }
     names.forEach((n, i) => {
       n = String(n || '').trim();
       if (n.length < 2 || r.column !== null) return;
@@ -111,7 +143,14 @@
     if (r.column === null) cut(R(`${B0}(?:של|בשביל|עבור|ל)\\s?(?:${FAM})${B1}`), () => { r.column = 2; });
     if (r.column === null) cut(R(`${B0}(?:של|בשביל|עבור|ל)\\s?(?:אשתי|אישתי|בעלי)${B1}`), () => { r.column = other; });
     if (r.column === null) cut(R(`${B0}(?:שלי|בשבילי|עבורי)${B1}`), () => { r.column = my; });
-    if (r.column === null && R(`${B0}[ולבה]{0,2}(?:ילדים|ילד|ילדה|משפחה|חוג|גן|צהרון|אסיפת הורים)${B1}`).test(s)) r.column = 2;
+    if (r.column === null) {
+      // a user-defined alias (e.g. a child's name: "חוג לרני") anywhere in the sentence; it stays in the title
+      for (const w of s.split(/\s+/).filter(Boolean)) {
+        const c = resolveColumn(w.replace(/["'.,]/g, ''), userAliases);
+        if (c !== null) { r.column = c; break; }
+      }
+    }
+    if (r.column === null && R(`${B0}[ולבה]{0,2}(?:ילדים|ילד|ילדה|משפחה|משפחתי|חוג|חוגים|גן|צהרון|אסיפת הורים|בית ספר)${B1}`).test(s)) r.column = 2;
 
     // ---- reminder ("שעה לפני", "10 דקות לפני") ----
     const REM_W = { 'חצי שעה': 30, 'רבע שעה': 15, 'שעתיים': 120, 'שעה': 60, 'יומיים': 2880, 'יום': 1440, 'ערב': 1440 };
@@ -144,6 +183,15 @@
     cut(R(`${B0}(?:הערב|הלילה)${B1}`), () => { r.date = r.date || today; r.period = r.period || 'E'; });
     cut(R(`${B0}הבוקר${B1}`), () => { r.date = r.date || today; r.period = r.period || 'A'; });
     cut(R(`${B0}(?:ל|מ)?היום${B1}`), () => { r.date = r.date || today; });
+    cut(R(`${B0}(?:עוד|בעוד)\\s(?:(\\d+)\\s?(דקות|דק'|שעות)|(חצי שעה|רבע שעה|שעה וחצי|שעתיים|שעה|דקה))${B1}`), m => {
+      const W = { 'חצי שעה': 30, 'רבע שעה': 15, 'שעה וחצי': 90, 'שעתיים': 120, 'שעה': 60, 'דקה': 1 };
+      const add = m[1] ? +m[1] * (m[2] === 'שעות' ? 60 : 1) : W[m[3]];
+      const t = new Date(now.getTime() + add * 60000);
+      let mm = Math.round(t.getMinutes() / 5) * 5, hh = t.getHours();
+      if (mm === 60) { mm = 0; hh = (hh + 1) % 24; }
+      r.date = dayOnly(t);
+      r.startObj = { h: hh, m: mm, colon: true, abs: true };
+    });
     cut(R(`${B0}בעוד\\s(?:(\\d+)\\s(?:ימים|יום)|(יומיים)|(שבועיים)|(שבוע))${B1}`), m => {
       r.date = addDays(today, m[1] ? +m[1] : m[2] ? 2 : m[3] ? 14 : 7);
     });
@@ -165,7 +213,10 @@
         }
       }
     }
-    cut(R(`${B0}(?:[בו]?יום\\s(?:ה)?|ו?ב)(${DAY_ALT})${B1}(?:\\s(הקרוב|הקרובה|הבא|הבאה))?`), m => {
+    cut(R(`${B0}[בו]?יום\\s?([אבגדהו])'(?:\\s(הקרוב|הבא))?`), m => {
+      r.dow = 'אבגדהו'.indexOf(m[1]); r.dowStrict = m[2] === 'הבא';
+    });
+    if (r.dow === null) cut(R(`${B0}(?:[בו]?יום\\s(?:ה)?|ו?ב)(${DAY_ALT})${B1}(?:\\s(הקרוב|הקרובה|הבא|הבאה))?`), m => {
       r.dow = DAY_WORDS[m[1]];
       r.dowStrict = m[2] === 'הבא' || m[2] === 'הבאה';
     });
@@ -224,7 +275,7 @@
     s = s.replace(R(`${B0}(?:${CMD})${B1}`, 'g'), ' ');
     s = s.replace(R(`${B0}(?:ל|ב|מ)?(?:ה)?(?:לוז|לו"ז|יומן)${B1}`, 'g'), ' ');
     s = s.replace(R(`${B0}(?:לי|לנו|לו|לה)${B1}`, 'g'), ' ');
-    const INNER = new Set(['בשעה', 'השעה', 'ביום', 'בין', 'עד', 'ועד', '-', '"', "'"]);
+    const INNER = new Set(['בשעה', 'השעה', 'ביום', 'בין', 'עד', 'ועד', '-', '"', "'", 'לטור', 'בטור', 'טור']);
     const EDGE = new Set(['את', 'של', 'עם', 'גם', 'על', 'כל', 'יום', 'זה', 'הזה', 'שעה', 'אז', 'ואז', 'וגם']);
     let words = s.split(/\s+/).map(w => w.replace(/^[.,:"]+|[.,:"]+$/g, '')).filter(w => w && !INNER.has(w) && !(w.length === 1 && /[א-ת]/.test(w)));
     while (words.length && EDGE.has(words[0])) words.shift();
