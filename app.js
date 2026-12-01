@@ -40,9 +40,15 @@ function otherIdx() { return cfg().myColumn === 0 ? 1 : 0; }
 function saveCfg(partial) { state.cfg = JSON.parse(A.setConfig(JSON.stringify(partial))); }
 
 /* ---------- boot ---------- */
+const FONTS = [['heebo', 'היבו'], ['rubik', 'רוביק'], ['assistant', 'אסיסטנט + סקולר'], ['varela', 'ורלה עגול']];
+function applyFont() {
+  const q = (location.search.match(/[?&]font=(\w+)/) || [])[1];
+  document.documentElement.dataset.font = q || (cfg().extra && cfg().extra.font) || 'heebo';
+}
 function boot() {
   state.day = todayISO();
   state.cfg = JSON.parse(A.getConfig());
+  applyFont();
   bindChrome();
   if (!A.hasPermission()) return renderPermission();
   render();
@@ -397,6 +403,9 @@ function openSettings(first) {
     <div class="line"><div><label class="f" style="margin-top:0">שעת הסיכום</label><input type="time" id="sMorningTime" value="${hm(c.morningMinutes)}"></div>
       <div><label class="f" style="margin-top:0">תזכורת לאירוע חדש</label><select id="sRem">${remSel}</select></div></div>
     <label class="f">הלוח מתחיל בשעה</label><select id="sStart">${hours}</select>
+    <h3>מראה</h3>
+    <label class="f" style="margin-top:0">גופן</label>
+    <select id="sFont">${FONTS.map(f => `<option value="${f[0]}"${f[0] === document.documentElement.dataset.font ? ' selected' : ''}>${f[1]}</option>`).join('')}</select>
 
     <details><summary>איך מחברים את היומנים של שנינו?</summary><div class="help">
       <ol>
@@ -440,8 +449,10 @@ function collectSettings() {
     morningEnabled: $('#sMorning').checked,
     morningMinutes: minOf($('#sMorningTime').value || '06:30'),
     defaultReminder: +$('#sRem').value,
-    dayStartHour: +$('#sStart').value
+    dayStartHour: +$('#sStart').value,
+    extra: Object.assign({}, cfg().extra || {}, { font: $('#sFont').value })
   });
+  applyFont();
 }
 
 /* ---------- launches from widget / share ---------- */
@@ -498,4 +509,13 @@ function makeDemoBridge() {
   };
 }
 
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+function demoHooks() {
+  if (!DEMO) return;
+  const h = location.hash;
+  if (h === '#form') openFromText('כל יום שלישי חוג ב16:00 של הילדים');
+  if (h === '#event') openEvent(state.events[3]);
+  if (h === '#msg') { cfg().topic = 'demo'; openMessage(''); }
+  if (h === '#settings') openSettings(false);
+}
+function start() { boot(); demoHooks(); }
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
