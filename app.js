@@ -391,7 +391,11 @@ function openSettings(first) {
     <h3>הטורים</h3>
     ${[0, 1, 2].map(i => `<div class="card c${i}">
       <label class="f" style="margin-top:0">שם הטור</label><input type="text" id="sName${i}" value="${escH(colName(i))}">
-      <label class="f">יומן</label><select id="sCal${i}">${calOpts(guess(i))}</select></div>`).join('')}
+      <label class="f">יומן ראשי (לשם נוספים אירועים חדשים)</label><select id="sCal${i}">${calOpts(guess(i))}</select>
+      <details style="margin:8px 0 0"><summary style="font-weight:600;font-size:14px">יומנים נוספים בטור הזה (${(c.columns[i].extraIds || []).length})</summary>
+        ${cals.map(k => `<label class="check" style="margin:6px 0"><input type="checkbox" class="sExtra${i}" value="${k.id}"${(c.columns[i].extraIds || []).includes(k.id) ? ' checked' : ''}> ${escH(k.name)}${k.name !== k.account ? ' · ' + escH(k.account) : ''}</label>`).join('') || '<p class="help">לא נמצאו יומנים</p>'}
+        <p class="help">למשל: חגים בישראל, יומן בית הספר, יומן משותף נוסף. מוצגים בטור, ואירועים חדשים נשמרים ביומן הראשי.</p>
+      </details></div>`).join('')}
     ${cals.length ? '' : '<p class="help">⚠ לא נמצאו יומנים בטלפון. ודאו שאפליקציית Google Calendar מותקנת ומסונכרנת.</p>'}
 
     <h3>הודעות בין הטלפונים</h3>
@@ -452,7 +456,7 @@ function openSettings(first) {
 function collectSettings() {
   const me = +(($('#sMe .on') || {}).dataset || {}).v || 0;
   saveCfg({
-    columns: [0, 1, 2].map(i => ({ name: $('#sName' + i).value.trim(), calendarId: +$('#sCal' + i).value })),
+    columns: [0, 1, 2].map(i => ({ name: $('#sName' + i).value.trim(), calendarId: +$('#sCal' + i).value, extraIds: $$('.sExtra' + i + ':checked').map(x => +x.value).filter(id => id !== +$('#sCal' + i).value) })),
     myColumn: me,
     topic: $('#sTopic').value.trim(),
     usesNtfyApp: $('#sNtfy').checked,
