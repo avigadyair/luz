@@ -324,7 +324,7 @@ function openMessage(prefill) {
   const other = colName(otherIdx());
   if (!c.topic) {
     openSheet(`<h2>הודעה ל${escH(other)}</h2>
-      <p>כדי לשלוח הודעות בין הטלפונים צריך להגדיר פעם אחת "קוד משפחתי" זהה בשני הטלפונים.</p>
+      <p>כדי לשלוח הודעות בין הטלפונים צריך להגדיר פעם אחת "קוד משפחתי" זהה בשני הטלפונים. בהגדרות לוחצים „🎲 קוד אקראי” ומשתפים אותו.</p>
       <div class="actions"><button class="btn primary" id="toSet">להגדרות</button><button class="btn" id="mC">סגירה</button></div>`);
     $('#toSet').onclick = () => openSettings(false);
     $('#mC').onclick = closeSheet;
@@ -408,10 +408,10 @@ function openSettings(first) {
     ${cals.length ? '' : '<p class="help">⚠ לא נמצאו יומנים בטלפון. ודאו שאפליקציית Google Calendar מותקנת ומסונכרנת.</p>'}
 
     <h3>הודעות בין הטלפונים</h3>
-    <p class="help">שני הטלפונים צריכים את אותו קוד. יוצרים קוד באחד, משתפים (למשל בוואטסאפ) ומדביקים בשני.</p>
-    <input type="text" id="sTopic" class="code" value="${escH(c.topic)}" placeholder="קוד משפחתי">
+    <p class="help">שני הטלפונים צריכים את אותו קוד. בטלפון אחד לוחצים „🎲 קוד אקראי” ← „שיתוף הקוד”, ובשני מדביקים ושומרים.</p>
+    <input type="text" id="sTopic" class="code" value="${escH(c.topic || (first ? A.newTopic() : ''))}" placeholder="קוד משפחתי">
     <div class="actions" style="margin-top:8px">
-      <button class="btn small" id="sNew">קוד חדש</button><button class="btn small" id="sShare">שיתוף הקוד</button><button class="btn small" id="sTest">הודעת בדיקה</button>
+      <button class="btn small" id="sNew">🎲 קוד אקראי</button><button class="btn small" id="sShare">שיתוף הקוד</button><button class="btn small" id="sTest">הודעת בדיקה</button>
     </div>
     <label class="check"><input type="checkbox" id="sNtfy" ${c.usesNtfyApp ? 'checked' : ''}> מקבלים הודעות דרך אפליקציית ntfy (מיידי)</label>
     <p class="help" style="margin-top:-6px">בלי ntfy ההודעות נבדקות כל ~15 דקות ובכל פתיחה של האפליקציה.</p>
