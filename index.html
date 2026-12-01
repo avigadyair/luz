@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
   <meta name="theme-color" content="#1F3A5F">
   <title>לוז משפחתי</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <header class="top">
@@ -16,6 +16,12 @@
     <button class="icon" id="settingsBtn" aria-label="הגדרות">⚙</button>
     <input type="date" id="datePick" class="hidden-input">
   </header>
+  <nav class="tabs" id="tabs">
+    <button data-tab="day" class="on">📅 לוז</button>
+    <button data-tab="shopping">🛒 קניות</button>
+    <button data-tab="tasks">✅ משימות</button>
+    <button data-tab="home">🔧 בית</button>
+  </nav>
   <div class="heads" id="heads">
     <div class="hour"></div>
     <div class="head c0" id="head0"></div>
@@ -33,6 +39,6 @@
   </div>
   <div id="toast" class="toast hidden"></div>
   <script src="parser.js?v=1"></script>
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>

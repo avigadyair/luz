@@ -16,7 +16,7 @@ const REMINDERS = [[-1, 'ללא תזכורת'], [0, 'בזמן האירוע'], [5
   [30, 'חצי שעה לפני'], [60, 'שעה לפני'], [120, 'שעתיים לפני'], [1440, 'יום לפני']];
 const QUICK_MSGS = ['אני בדרך הביתה', 'מי אוסף את הילדים היום?', 'תתקשר/י אליי כשאפשר', 'הוספתי משהו ללוז, תציץ/י', 'אני מאחר/ת קצת'];
 
-const state = { day: null, cfg: null, events: [], voiceTarget: 'event', scrolledFor: null, sheetBack: null };
+const state = { tab: 'day', lists: {}, owner: null, day: null, cfg: null, events: [], voiceTarget: 'event', scrolledFor: null, sheetBack: null };
 
 /* ---------- dates ---------- */
 function parseISO(s) { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); }
@@ -58,7 +58,7 @@ function boot() {
   if (!A.hasPermission()) return renderPermission();
   render();
   if (!cfg().configured) openSettings(true);
-  else handleLaunch();
+  else { ['shopping', 'tasks', 'home'].forEach(k => { try { loadList(k); } catch (e) { } }); updateBadges(); handleLaunch(); }
 }
 
 function bindChrome() {
@@ -68,13 +68,15 @@ function bindChrome() {
   $('#settingsBtn').onclick = () => openSettings(false);
   $('#dateBtn').onclick = () => { const p = $('#datePick'); p.value = state.day; if (p.showPicker) p.showPicker(); else p.click(); };
   $('#datePick').onchange = e => { if (e.target.value) { state.day = e.target.value; render(); } };
-  $('#addBtn').onclick = () => openAdd({});
-  $('#voiceBtn').onclick = () => startVoice('event');
+  $$('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+  $('#addBtn').onclick = () => state.tab === 'day' ? openAdd({}) : focusAdder();
+  $('#voiceBtn').onclick = () => startVoice(state.tab === 'day' ? 'event' : 'list');
   $('#msgBtn').onclick = () => openMessage('');
   $('#overlay').addEventListener('click', e => { if (e.target.id === 'overlay') closeSheet(); });
 
   const grid = $('#grid');
   grid.addEventListener('click', e => {
+    if (state.tab !== 'day') return listClick(e);
     const chip = e.target.closest('.chip');
     if (chip) return openEvent(state.events[+chip.dataset.i]);
     const cell = e.target.closest('.cell');
@@ -84,7 +86,7 @@ function bindChrome() {
   grid.addEventListener('touchstart', e => { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
   grid.addEventListener('touchend', e => {
     const dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
-    if (Math.abs(dx) > 70 && Math.abs(dy) < 50) go(dx > 0 ? 1 : -1);
+    if (state.tab === 'day' && Math.abs(dx) > 70 && Math.abs(dy) < 50) go(dx > 0 ? 1 : -1);
   }, { passive: true });
 }
 
@@ -92,6 +94,7 @@ function go(n) { state.day = addDays(state.day, n); render(); }
 
 /* ---------- main grid ---------- */
 function render() {
+  if (state.tab !== 'day') return renderList();
   const c = cfg();
   const isToday = state.day === todayISO();
   $('#dateTitle').textContent = dayLabel(state.day);
@@ -349,6 +352,9 @@ window.onVoiceResult = (text, err) => {
     if (err === 'no-recognizer') toast('לא נמצא זיהוי דיבור – עדכנו את אפליקציית Google בטלפון');
     return;
   }
+  if (state.voiceTarget === 'list') return addToList(state.tab, text);
+  const routed = routeVoice(text);
+  if (routed) { setTab(routed.key); return addToList(routed.key, routed.text); }
   if (state.voiceTarget === 'message') {
     const ta = $('#msgText');
     if (ta) ta.value = (ta.value ? ta.value + ' ' : '') + text; else openMessage(text);
@@ -469,6 +475,186 @@ function collectSettings() {
   applyFont();
 }
 
+
+/* ---------- lists: shopping / tasks / home (stored in the family Google calendar, synced between phones) ---------- */
+const LISTS = {
+  shopping: { title: 'רשימת קניות', placeholder: 'מה לקנות? (אפשר כמה, מופרדים בפסיק)', owners: false, doneLabel: 'נקנו', empty: 'הרשימה ריקה.<br>מוסיפים בכתב למעלה, או בלחיצה על 🎤:<br>„חלב, לחם ושתי עגבניות”' },
+  tasks: { title: 'משימות', placeholder: 'משימה חדשה', owners: true, doneLabel: 'בוצעו', empty: 'אין משימות פתוחות 👍<br>מוסיפים בכתב או ב-🎤, למשל:<br>„לאבא לשלם ארנונה”' },
+  home: { title: 'דברים לטיפול בבית', placeholder: 'מה צריך לטפל?', owners: true, doneLabel: 'טופלו', empty: 'אין כרגע דברים לטיפול 🏠<br>למשל: „ברז מטפטף במקלחת”' }
+};
+
+function setTab(t) {
+  state.tab = t;
+  $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $('#heads').classList.toggle('hidden', t !== 'day');
+  $('.top .nav#prevDay').style.visibility = $('.top .nav#nextDay').style.visibility = t === 'day' ? '' : 'hidden';
+  $('#todayBtn').style.visibility = t === 'day' ? '' : 'hidden';
+  if (t !== 'day') state.lists[t] = null;
+  render();
+  if (t !== 'day') $('#grid').scrollTop = 0;
+}
+
+function parseList(text) {
+  const names = cfg().columns.map(c => c.name);
+  return String(text || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const m = l.match(/^\[( |x|X)\]\s?(.*)$/);
+    let done = false, t = l, owner = null;
+    if (m) { done = m[1] !== ' '; t = m[2]; }
+    const o = t.match(/^(.*?)\s*\(([^()]+)\)$/);
+    if (o && names.includes(o[2].trim())) { t = o[1]; owner = names.indexOf(o[2].trim()); }
+    return { text: t.trim(), done, owner };
+  }).filter(x => x.text);
+}
+function serializeList(items) {
+  return items.map(i => `${i.done ? '[x]' : '[ ]'} ${i.text}${i.owner != null ? ` (${colName(i.owner)})` : ''}`).join('\n');
+}
+function loadList(key) {
+  const r = JSON.parse(A.getNote(key));
+  if (!r.ok) { state.lists[key] = { error: r.error, items: [] }; return state.lists[key]; }
+  state.lists[key] = { items: parseList(r.text) };
+  return state.lists[key];
+}
+/* read fresh → change → write, so changes from the other phone aren't lost */
+function listOp(key, fn) {
+  const l = loadList(key);
+  if (l.error) { toast(l.error === 'no-calendar' ? 'צריך לבחור יומן לטור המשפחה בהגדרות' : 'שגיאה בגישה ליומן'); return false; }
+  fn(l.items);
+  const w = JSON.parse(A.setNote(key, serializeList(l.items)));
+  if (!w.ok) { toast('השמירה נכשלה – אולי אין הרשאת עריכה ליומן המשפחה'); return false; }
+  updateBadges();
+  return true;
+}
+
+function splitShopping(text) {
+  let t = ' ' + text.trim() + ' ';
+  t = t.replace(/(?<![א-ת])(?:תוסיף|תוסיפי|הוסף|תכניס|תכניסי|תרשום|תרשמי|צריך|צריכה|צריכים|גם)(?![א-ת])/g, ' ')
+       .replace(/(?<![א-ת])(?:ל|ב)?(?:רשימת\s)?ה?קניות(?![א-ת])/g, ' ')
+       .replace(/(?<![א-ת])(?:לקנות|לרשימה|ברשימה)(?![א-ת])/g, ' ');
+  const EXC = new Set(['ופל', 'ופלים', 'וניל', 'וודקה', 'וזלין', 'ויטמין', 'ויטמינים', 'ופלה']);
+  const out = [];
+  t.split(/[,،]|\s+וגם\s+/).forEach(chunk => {
+    let cur = [];
+    chunk.trim().split(/\s+/).filter(Boolean).forEach(w => {
+      if (cur.length && w.length > 2 && w[0] === 'ו' && !EXC.has(w)) { out.push(cur.join(' ')); cur = [w.slice(1)]; }
+      else cur.push(w);
+    });
+    if (cur.length) out.push(cur.join(' '));
+  });
+  return out.map(x => x.trim()).filter(x => x.length > 1);
+}
+function cleanTask(text) {
+  return (' ' + text + ' ').replace(/(?<![א-ת])(?:תוסיף|תוסיפי|הוסף|תכניס|תרשום|תרשמי|למשימות|משימה|לרשימת הבית|לטיפול בבית|לבית)(?![א-ת])/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function routeVoice(text) {
+  const t = text.trim();
+  if (/^(?:תוסיף |תוסיפי |הוסף |תכניס |תרשום )?(?:ל?רשימת ה?קניות|לקניות|קניות|לקנות)(?![א-ת])/.test(t)) return { key: 'shopping', text: t };
+  if (/^(?:תוסיף |תוסיפי |הוסף |תכניס |תרשום )?(?:למשימות|משימה)(?![א-ת])/.test(t)) return { key: 'tasks', text: t };
+  if (/^(?:תוסיף |תוסיפי |הוסף |תכניס |תרשום )?(?:לטיפול בבית|לרשימת הבית|לבית)(?![א-ת])/.test(t)) return { key: 'home', text: t };
+  return null;
+}
+
+function addToList(key, text, owner) {
+  const def = LISTS[key];
+  let entries;
+  if (key === 'shopping') entries = splitShopping(text).map(t => ({ text: t, owner: null }));
+  else {
+    let o = owner != null ? owner : null, t = text;
+    if (o == null) {
+      const p = LuzParser.parse(text, new Date(), { names: cfg().columns.map(c => c.name), myColumn: cfg().myColumn });
+      const explicit = /(?<![א-ת])(?:של|ל|בשביל)\s?(?:ה)?(?:אבא|אמא|אשתי|בעלי|ילדים)|שלי/.test(text) || cfg().columns.some(c => text.includes(c.name));
+      if (explicit && p.column != null) o = p.column;
+      cfg().columns.forEach(c => { t = t.replace(new RegExp(`(?<![א-ת])(?:של|ל|בשביל)\\s?(?:ה)?${c.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![א-ת])`), ' '); });
+      t = t.replace(/(?<![א-ת])(?:לאשתי|לבעלי|של אשתי|של בעלי|שלי)(?![א-ת])/g, ' ');
+    }
+    t = cleanTask(t);
+    entries = t ? [{ text: t, owner: o }] : [];
+  }
+  if (!entries.length) return toast('לא הבנתי מה להוסיף');
+  const ok = listOp(key, items => {
+    entries.slice().reverse().forEach(e => {
+      const ex = items.find(i => i.text === e.text);
+      if (ex) { ex.done = false; if (e.owner != null) ex.owner = e.owner; }
+      else items.unshift({ text: e.text, done: false, owner: e.owner });
+    });
+  });
+  if (ok) {
+    toast(`נוסף ל${def.title}: ${entries.map(e => e.text).join(', ')}`);
+    if (state.tab === key) renderList(true);
+  }
+}
+
+function renderList(keepInput) {
+  const key = state.tab, def = LISTS[key];
+  const prevVal = keepInput === true && $('#adderInput') ? '' : ($('#adderInput') ? $('#adderInput').value : '');
+  const l = state.lists[key] || loadList(key);
+  const other = colName(otherIdx());
+  if (state.owner === undefined) state.owner = null;
+  const row = (i, idx) => `<div class="item${i.done ? ' done' : ''}" data-idx="${idx}">
+      <button class="box" data-act="toggle">${i.done ? '✓' : ''}</button>
+      <div class="txt" data-act="toggle">${escH(i.text)}</div>
+      ${i.owner != null ? `<span class="who c${i.owner}">${escH(colName(i.owner))}</span>` : ''}
+      <button class="del" data-act="del" aria-label="מחיקה">×</button></div>`;
+  const open = l.items.map((i, idx) => [i, idx]).filter(x => !x[0].done);
+  const done = l.items.map((i, idx) => [i, idx]).filter(x => x[0].done);
+  let html = `<div class="list-wrap">
+    <div class="adder"><input type="text" id="adderInput" placeholder="${def.placeholder}" enterkeyhint="done" value="${escH(prevVal)}"><button class="btn primary" data-act="add">הוספה</button></div>`;
+  if (def.owners) html += `<div class="owners">${[[null, 'כללי'], [0, colName(0)], [1, colName(1)], [2, colName(2)]].map(o =>
+      `<button data-act="owner" data-o="${o[0] == null ? '' : o[0]}" class="${o[0] == null ? '' : 'c' + o[0]}${state.owner === o[0] ? ' on' : ''}">${escH(o[1])}</button>`).join('')}</div>`;
+  if (l.error) html += `<div class="list-empty">${l.error === 'no-calendar' ? 'כדי לשמור רשימות צריך לבחור יומן לטור „' + escH(colName(2)) + '” בהגדרות.' : 'לא הצלחתי לקרוא את הרשימה מהיומן.'}</div>`;
+  else if (!l.items.length) html += `<div class="list-empty">${def.empty}</div>`;
+  else {
+    html += open.map(x => row(x[0], x[1])).join('');
+    if (done.length) html += `<div class="sec">${def.doneLabel} (${done.length})</div>` + done.map(x => row(x[0], x[1])).join('');
+    html += `<div class="list-actions">
+      ${done.length ? `<button class="btn" data-act="clear">ניקוי מה שסומן (${done.length})</button>` : ''}
+      ${open.length && cfg().topic ? `<button class="btn" data-act="send">📣 שליחה ל${escH(other)}</button>` : ''}
+      ${open.length ? `<button class="btn" data-act="share">שיתוף</button>` : ''}
+    </div>`;
+  }
+  html += `<p class="help" style="text-align:center;margin-top:18px;color:#9AA3AF;font-size:12px">הרשימה משותפת לשני הטלפונים ומסתנכרנת דרך יומן Google</p></div>`;
+  $('#grid').innerHTML = html;
+  const inp = $('#adderInput');
+  inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submitAdder(); } };
+  updateBadges();
+}
+
+function submitAdder() {
+  const inp = $('#adderInput'); const v = inp.value.trim();
+  if (!v) return inp.focus();
+  inp.value = '';
+  if (state.tab === 'shopping') addToList('shopping', v);
+  else addToList(state.tab, v, state.owner);
+  setTimeout(() => $('#adderInput') && $('#adderInput').focus(), 50);
+}
+function focusAdder() { const i = $('#adderInput'); if (i) i.focus(); }
+
+function listClick(e) {
+  const b = e.target.closest('[data-act]');
+  if (!b) return;
+  const act = b.dataset.act, key = state.tab;
+  const itemEl = e.target.closest('.item');
+  const cur = state.lists[key] && state.lists[key].items;
+  const target = itemEl && cur ? cur[+itemEl.dataset.idx] : null;
+  const same = (a, b) => a.text === b.text;
+  if (act === 'add') return submitAdder();
+  if (act === 'owner') { state.owner = b.dataset.o === '' ? null : +b.dataset.o; return renderList(); }
+  if (act === 'toggle' && target) { listOp(key, items => { const i = items.find(x => same(x, target)); if (i) i.done = !i.done; }); return renderList(); }
+  if (act === 'del' && target) { listOp(key, items => { const k = items.findIndex(x => same(x, target)); if (k >= 0) items.splice(k, 1); }); return renderList(); }
+  if (act === 'clear') { listOp(key, items => { for (let k = items.length - 1; k >= 0; k--) if (items[k].done) items.splice(k, 1); }); return renderList(); }
+  const openItems = (cur || []).filter(i => !i.done).map(i => '• ' + i.text + (i.owner != null ? ` (${colName(i.owner)})` : '')).join('\n');
+  if (act === 'send') { A.sendMessage(`${LISTS[key].title} · ${myName()}`, openItems); toast('שולח…'); }
+  if (act === 'share') A.share(`${LISTS[key].title}:\n${openItems}`);
+}
+
+function updateBadges() {
+  ['shopping', 'tasks', 'home'].forEach(k => {
+    const l = state.lists[k]; const btn = $(`#tabs button[data-tab="${k}"]`);
+    const n = l && l.items ? l.items.filter(i => !i.done).length : 0;
+    const label = { shopping: '🛒 קניות', tasks: '✅ משימות', home: '🔧 בית' }[k];
+    btn.innerHTML = label + (n ? `<span class="badge">${n}</span>` : '');
+  });
+}
+
 /* ---------- launches from widget / share ---------- */
 function handleLaunch() {
   let a = {};
@@ -478,15 +664,18 @@ function handleLaunch() {
   else if (a.action === 'add') openAdd({});
   else if (a.action === 'message') openMessage('');
   else if (a.action === 'text' && a.text) openFromText(a.text);
+  else if (['shopping', 'tasks', 'home'].includes(a.action)) setTab(a.action);
 }
 window.onLaunchAction = () => { if (A.hasPermission()) handleLaunch(); };
 window.onAppResume = () => {
   if (!state.cfg || !A.hasPermission()) return;
   state.cfg = JSON.parse(A.getConfig());
-  if ($('#overlay').classList.contains('hidden')) render();
+  if (state.tab !== 'day') state.lists[state.tab] = null;
+  if ($('#overlay').classList.contains('hidden') && !(document.activeElement && document.activeElement.id === 'adderInput')) render();
 };
 
 /* ---------- demo bridge (plain browser) ---------- */
+const demoNotes = { shopping: '[ ] חלב\n[ ] לחם\n[ ] 2 עגבניות\n[ ] שמן זית\n[x] ביצים', tasks: '[ ] לשלם ארנונה (אבא)\n[ ] להזמין תור לרופא ילדים (אמא)\n[x] לחדש ביטוח רכב (אבא)', home: '[ ] ברז מטפטף במקלחת (אבא)\n[ ] להחליף נורה במסדרון\n[ ] לתלות מדף בחדר ילדים' };
 function makeDemoBridge() {
   let conf = {
     columns: [{ name: 'אבא', calendarId: 1 }, { name: 'אמא', calendarId: 2 }, { name: 'ילדים ומשפחה', calendarId: 3 }],
@@ -510,6 +699,8 @@ function makeDemoBridge() {
       { eventId: 5, title: 'רופא שיניים', begin: at(10), end: at(11), allDay: false, column: 1, recurring: false },
       { eventId: 6, title: 'ארוחת ערב אצל סבא', begin: at(19), end: at(21), allDay: false, column: 2, recurring: false },
       { eventId: 7, title: 'יום הולדת לנועה', begin: at(0), end: at(0) + 864e5, allDay: true, column: 2, recurring: false }]),
+    getNote: k => JSON.stringify({ ok: true, text: demoNotes[k] || '' }),
+    setNote: (k, t) => { demoNotes[k] = t; return JSON.stringify({ ok: true }); },
     insertEvent: () => JSON.stringify({ ok: true, id: 9 }), deleteEvent: () => JSON.stringify({ ok: true }),
     openEvent: () => toast('בטלפון ייפתח יומן Google'),
     startVoice: () => {
@@ -530,6 +721,7 @@ function demoHooks() {
   if (h === '#event') openEvent(state.events[3]);
   if (h === '#msg') { cfg().topic = 'demo'; openMessage(''); }
   if (h === '#settings') openSettings(false);
+  if (h === '#shopping' || h === '#tasks' || h === '#home') setTab(h.slice(1));
 }
 function start() { boot(); demoHooks(); }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
