@@ -110,6 +110,13 @@ function render() {
     $('#dateSub').textContent = rel;
   }
   const hol = (window.LuzHebcal && ext().showHolidays !== false) ? LuzHebcal.holidays(dd) : [];
+  if (dd.getDay() === 6 && window.LuzParasha && ext().showHolidays !== false) {
+    const pv = LuzParasha[dd.getFullYear() * 10000 + (dd.getMonth() + 1) * 100 + dd.getDate()];
+    if (pv) {
+      if (pv[1]) hol.unshift({ name: pv[1], kind: 'day' });
+      if (pv[0]) hol.unshift({ name: 'פרשת ' + pv[0], kind: 'parasha' });
+    }
+  }
   for (let i = 0; i < 3; i++) $('#head' + i).textContent = colName(i);
 
   state.events = JSON.parse(A.getEvents(state.day, 1));
@@ -133,7 +140,7 @@ function render() {
   let html = '';
   if (DEMO) html += `<div class="card" style="margin-top:8px">מצב הדגמה – באפליקציה המותקנת יוצגו היומנים שלכם.</div>`;
   if (!c.configured) html += `<div class="empty-state"><h2>כמעט מוכן</h2>צריך לבחור איזה יומן מוצג בכל טור.<br><br><button class="btn primary" onclick="openSettings(true)">להגדרות</button></div>`;
-  const HICON = { chag: '✡', moed: '✨', fast: '🕯', rc: '🌙', day: '📅' };
+  const HICON = { chag: '✡', moed: '✨', fast: '🕯', rc: '🌙', day: '📅', parasha: '📖' };
   if (hol.length) html += `<div class="holiday">${hol.map(h => `<span class="hk-${h.kind}">${h.name.startsWith('חנוכה') ? '🕎' : h.name === 'פורים' || h.name === 'שושן פורים' ? '🎭' : HICON[h.kind]} ${escH(h.name)}</span>`).join('')}</div>`;
   if (allDay.length) html += `<div class="row allday"><div class="hour">כל היום</div>${cells(allDay, -1)}</div>`;
   for (let h = minH; h < 24; h++) {
@@ -471,7 +478,7 @@ function openSettings(first) {
     <label class="f" style="margin-top:0">גופן</label>
     <select id="sFont">${FONTS.map(f => `<option value="${f[0]}"${f[0] === document.documentElement.dataset.font ? ' selected' : ''}>${f[1]}</option>`).join('')}</select>
     <p class="help" style="margin:4px 0 0">הגופן חל גם על הווידג'ט.</p>
-    <label class="check"><input type="checkbox" id="sHol" ${ext().showHolidays !== false ? 'checked' : ''}> הצגת חגים, צומות וראשי חודשים מלוח השנה העברי</label>
+    <label class="check"><input type="checkbox" id="sHol" ${ext().showHolidays !== false ? 'checked' : ''}> הצגת חגים, צומות, ראשי חודשים ופרשת השבוע</label>
     <div class="line"><div><label class="f">גודל טקסט באפליקציה</label><select id="sAppSize">${SIZES.map(x => `<option value="${x[0]}"${x[0] === (ext().appSize || 'm') ? ' selected' : ''}>${x[1]}</option>`).join('')}</select></div>
       <div><label class="f">גודל טקסט בווידג'ט</label><select id="sWidgetSize">${SIZES.map(x => `<option value="${x[0]}"${x[0] === (ext().widgetSize || 'm') ? ' selected' : ''}>${x[1]}</option>`).join('')}</select></div></div>
     <p class="help" style="margin:4px 0 0">את גודל הווידג'ט עצמו משנים במסך הבית: לחיצה ארוכה עליו ← גרירת המסגרת.</p>
