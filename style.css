@@ -42,7 +42,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 .top .nav:active, .top .icon:active { background: rgba(255,255,255,.15); }
 .top .date { flex: 1; display: flex; flex-direction: column; align-items: center; color: #fff; }
 .top .date span { font-size: 18px; font-weight: 700; font-family: var(--font-head), var(--font), sans-serif; }
-.top .date small { font-size: 12px; opacity: .8; min-height: 14px; }
+.top .date small { font-size: 11.5px; opacity: .8; min-height: 14px; white-space: nowrap; }
 .top .icon { padding: 8px 10px; border-radius: 12px; font-size: 15px; }
 #settingsBtn { font-size: 20px; }
 
@@ -169,3 +169,9 @@ summary { font-weight: 700; color: var(--navy); }
 .colors .sw.on { box-shadow: 0 0 0 3px var(--navy); }
 .colors .sw.def { background: linear-gradient(135deg, #fff 45%, #D5DBE5 45%, #D5DBE5 55%, #fff 55%); }
 .colors .sw.def.c0 { background: var(--c0bg); } .colors .sw.def.c1 { background: var(--c1bg); } .colors .sw.def.c2 { background: var(--c2bg); }
+
+/* Jewish calendar */
+.holiday { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: 8px 0 2px; }
+.holiday span { background: #FFF6D8; color: #6b4e00; border: 1px solid #F2D57A; border-radius: 999px; padding: 5px 12px; font-size: 14px; font-weight: 700; }
+.holiday .hk-fast { background: #EEF0F4; color: #374151; border-color: #D5DBE5; }
+.holiday .hk-rc { background: #EEF2FB; color: #1F3A5F; border-color: #C9D6EE; font-weight: 600; }

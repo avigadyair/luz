@@ -99,8 +99,17 @@ function render() {
   if (state.tab !== 'day') return renderList();
   const c = cfg();
   const isToday = state.day === todayISO();
-  $('#dateTitle').textContent = dayLabel(state.day);
-  $('#dateSub').textContent = isToday ? 'היום' : (state.day === addDays(todayISO(), 1) ? 'מחר' : (state.day === addDays(todayISO(), -1) ? 'אתמול' : ''));
+  const dd = parseISO(state.day);
+  const rel = isToday ? 'היום' : (state.day === addDays(todayISO(), 1) ? 'מחר' : (state.day === addDays(todayISO(), -1) ? 'אתמול' : ''));
+  const greg = `יום ${DOW[dd.getDay()]} · ${dd.getDate()}.${dd.getMonth() + 1}.${dd.getFullYear()}`;
+  if (window.LuzHebcal) {
+    $('#dateTitle').textContent = LuzHebcal.format(LuzHebcal.hdate(dd.getFullYear(), dd.getMonth(), dd.getDate()));
+    $('#dateSub').textContent = greg + (rel ? ' · ' + rel : '');
+  } else {
+    $('#dateTitle').textContent = dayLabel(state.day);
+    $('#dateSub').textContent = rel;
+  }
+  const hol = (window.LuzHebcal && ext().showHolidays !== false) ? LuzHebcal.holidays(dd) : [];
   for (let i = 0; i < 3; i++) $('#head' + i).textContent = colName(i);
 
   state.events = JSON.parse(A.getEvents(state.day, 1));
@@ -114,7 +123,7 @@ function render() {
 
   const chip = x => {
     const e = x.e;
-    const t = e.allDay ? '' : (new Date(e.begin).getMinutes() || e.end - e.begin !== 3600000 ? `<small>${clock(e.begin)}–${clock(e.end)}</small>` : '');
+    const t = e.allDay ? '' : (new Date(e.begin).getMinutes() || e.end - e.begin !== 3600000 ? `<small>\u2066${clock(e.begin)}–${clock(e.end)}\u2069</small>` : '');
     const st = e.color ? ` style="background:${e.color}2e;border-inline-start-color:${e.color}"` : '';
     return `<button class="chip c${e.column}"${st} data-i="${x.i}">${escH(e.title)}${e.recurring ? ' 🔁' : ''}${t}</button>`;
   };
@@ -124,6 +133,8 @@ function render() {
   let html = '';
   if (DEMO) html += `<div class="card" style="margin-top:8px">מצב הדגמה – באפליקציה המותקנת יוצגו היומנים שלכם.</div>`;
   if (!c.configured) html += `<div class="empty-state"><h2>כמעט מוכן</h2>צריך לבחור איזה יומן מוצג בכל טור.<br><br><button class="btn primary" onclick="openSettings(true)">להגדרות</button></div>`;
+  const HICON = { chag: '✡', moed: '✨', fast: '🕯', rc: '🌙', day: '📅' };
+  if (hol.length) html += `<div class="holiday">${hol.map(h => `<span class="hk-${h.kind}">${h.name.startsWith('חנוכה') ? '🕎' : h.name === 'פורים' || h.name === 'שושן פורים' ? '🎭' : HICON[h.kind]} ${escH(h.name)}</span>`).join('')}</div>`;
   if (allDay.length) html += `<div class="row allday"><div class="hour">כל היום</div>${cells(allDay, -1)}</div>`;
   for (let h = minH; h < 24; h++) {
     html += `<div class="row${h === nowH ? ' now' : ''}" id="h${h}"><div class="hour">${pad(h)}:00</div>${cells(timed.filter(x => hourOf(x.e) === h), h)}</div>`;
@@ -301,7 +312,7 @@ function saveForm() {
 }
 
 function describeWhen(date, allDay, s, e, repeat, days) {
-  let t = dayLabel(date) + ' · ' + (allDay ? 'כל היום' : `${hm(s)}–${hm(e)}`);
+  let t = dayLabel(date) + ' · ' + (allDay ? 'כל היום' : `\u2066${hm(s)}–${hm(e)}\u2069`);
   if (repeat === 'DAILY') t += ' · כל יום';
   if (repeat === 'MONTHLY') t += ' · כל חודש';
   if (repeat === 'SCHOOL') t += ' · ימים א׳–ה׳';
@@ -312,7 +323,7 @@ function describeWhen(date, allDay, s, e, repeat, days) {
 /* ---------- event details ---------- */
 function openEvent(e) {
   if (!e) return;
-  const when = e.allDay ? 'כל היום' : `${clock(e.begin)}–${clock(e.end)}`;
+  const when = e.allDay ? 'כל היום' : `\u2066${clock(e.begin)}–${clock(e.end)}\u2069`;
   openSheet(`
     <h2>${escH(e.title)}</h2>
     <div class="card c${e.column}"><div class="meta">
@@ -458,6 +469,7 @@ function openSettings(first) {
     <label class="f" style="margin-top:0">גופן</label>
     <select id="sFont">${FONTS.map(f => `<option value="${f[0]}"${f[0] === document.documentElement.dataset.font ? ' selected' : ''}>${f[1]}</option>`).join('')}</select>
     <p class="help" style="margin:4px 0 0">הגופן חל גם על הווידג'ט.</p>
+    <label class="check"><input type="checkbox" id="sHol" ${ext().showHolidays !== false ? 'checked' : ''}> הצגת חגים, צומות וראשי חודשים מלוח השנה העברי</label>
     <div class="line"><div><label class="f">גודל טקסט באפליקציה</label><select id="sAppSize">${SIZES.map(x => `<option value="${x[0]}"${x[0] === (ext().appSize || 'm') ? ' selected' : ''}>${x[1]}</option>`).join('')}</select></div>
       <div><label class="f">גודל טקסט בווידג'ט</label><select id="sWidgetSize">${SIZES.map(x => `<option value="${x[0]}"${x[0] === (ext().widgetSize || 'm') ? ' selected' : ''}>${x[1]}</option>`).join('')}</select></div></div>
     <p class="help" style="margin:4px 0 0">את גודל הווידג'ט עצמו משנים במסך הבית: לחיצה ארוכה עליו ← גרירת המסגרת.</p>
@@ -506,7 +518,7 @@ function collectSettings() {
     morningMinutes: minOf($('#sMorningTime').value || '06:30'),
     defaultReminder: +$('#sRem').value,
     dayStartHour: +$('#sStart').value,
-    extra: Object.assign({}, ext(), { aliases: [0, 1, 2].map(i => $('#sAlias' + i).value.split(/[,،]/).map(x => x.trim()).filter(Boolean)), font: $('#sFont').value, appSize: $('#sAppSize').value, widgetSize: $('#sWidgetSize').value })
+    extra: Object.assign({}, ext(), { showHolidays: $('#sHol').checked, aliases: [0, 1, 2].map(i => $('#sAlias' + i).value.split(/[,،]/).map(x => x.trim()).filter(Boolean)), font: $('#sFont').value, appSize: $('#sAppSize').value, widgetSize: $('#sWidgetSize').value })
   });
   applyFont();
 }
