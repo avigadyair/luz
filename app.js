@@ -394,6 +394,7 @@ window.onMessageSent = (ok, err) => toast(ok ? 'ההודעה נשלחה ✓' : '
 /* ---------- voice ---------- */
 function startVoice(target) { state.voiceTarget = target; A.startVoice(); }
 window.onVoiceResult = (text, err) => {
+  text = cleanSpeech(text);
   if (!text) {
     if (err === 'no-recognizer') toast('לא נמצא זיהוי דיבור – עדכנו את אפליקציית Google בטלפון');
     return;
@@ -573,8 +574,10 @@ function listOp(key, fn) {
   return true;
 }
 
+const cleanSpeech = t => String(t || '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff\u00a0]/g, ' ').replace(/[״“”]/g, '"').replace(/\s+/g, ' ').trim();
+const LIST_WORD = /^[ולב]{0,2}ה?(?:רשימת|רשימה|רשימות|קניות|קנייה|קניה|סל|לקנות|קנות|משימות|משימה|לטיפול|טיפול|בבית|הבית|לבית)[,.:;!?]*$/;
 function splitShopping(text) {
-  let t = ' ' + text.trim() + ' ';
+  let t = ' ' + cleanSpeech(text) + ' ';
   t = t.replace(/(?<![א-ת])(?:תוסיף|תוסיפי|הוסף|תכניס|תכניסי|תרשום|תרשמי|צריך|צריכה|צריכים|גם)(?![א-ת])/g, ' ')
        .replace(/(?<![א-ת])(?:ל|ב)?(?:רשימת\s)?ה?קניות(?![א-ת])/g, ' ')
        .replace(/(?<![א-ת])(?:לקנות|לרשימה|ברשימה)(?![א-ת])/g, ' ');
@@ -588,14 +591,15 @@ function splitShopping(text) {
     });
     if (cur.length) out.push(cur.join(' '));
   });
-  return out.map(x => x.trim()).filter(x => x.length > 1);
+  return out.map(x => x.split(' ').filter(w => !LIST_WORD.test(w) && !/^(?:תוסיף|תוסיפי|הוסף|תכניס|תכניסי|תרשום|תרשמי)$/.test(w)).join(' ').replace(/^[,.:;\s]+|[,.:;\s]+$/g, '').trim())
+    .filter(x => x.length > 1);
 }
 function cleanTask(text) {
-  return (' ' + text + ' ').replace(/(?<![א-ת])(?:תוסיף|תוסיפי|הוסף|תכניס|תרשום|תרשמי|למשימות|משימה|לרשימת הבית|לטיפול בבית|לבית)(?![א-ת])/g, ' ').replace(/\s+/g, ' ').trim();
+  return (' ' + cleanSpeech(text) + ' ').replace(/(?<![א-ת])(?:תוסיף|תוסיפי|הוסף|תכניס|תרשום|תרשמי|למשימות|משימה|לרשימת הבית|לטיפול בבית|לבית)(?![א-ת])/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function routeVoice(text) {
-  const t = text.trim();
-  if (/^(?:תוסיף |תוסיפי |הוסף |תכניס |תרשום )?(?:ל?רשימת ה?קניות|לקניות|קניות|לקנות)(?![א-ת])/.test(t)) return { key: 'shopping', text: t };
+  const t = cleanSpeech(text);
+  if (/^(?:תוסיף |תוסיפי |הוסף |תכניס |תכניסי |תרשום |תרשמי )?(?:ל?רשימת ה?(?:קניות|קנייה|קניה)|לקניות|קניות|לקנות|לסל)(?![א-ת])/.test(t) || /(?<![א-ת])(?:ל|ב)רשימת ה?קניות$/.test(t)) return { key: 'shopping', text: t };
   if (/^(?:תוסיף |תוסיפי |הוסף |תכניס |תרשום )?(?:למשימות|משימה)(?![א-ת])/.test(t)) return { key: 'tasks', text: t };
   if (/^(?:תוסיף |תוסיפי |הוסף |תכניס |תרשום )?(?:לטיפול בבית|לרשימת הבית|לבית)(?![א-ת])/.test(t)) return { key: 'home', text: t };
   return null;
@@ -752,7 +756,9 @@ function handleLaunch() {
   else if (['shopping', 'tasks', 'home'].includes(a.action)) setTab(a.action);
 }
 window.onLaunchAction = () => { if (A.hasPermission()) handleLaunch(); };
+const LOADED_AT = Date.now();
 window.onAppResume = () => {
+  if (Date.now() - LOADED_AT > 20 * 60 * 1000 && typeof A.reloadApp === 'function' && $('#overlay').classList.contains('hidden')) { A.reloadApp(); return; }
   if (!state.cfg || !A.hasPermission()) return;
   state.cfg = JSON.parse(A.getConfig());
   if (state.tab !== 'day') state.lists[state.tab] = null;
