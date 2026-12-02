@@ -1,11 +1,54 @@
 /* LuzHebcal – Hebrew date and Jewish holidays (Israel customs), computed on the device with the built-in Hebrew calendar. */
 (function (root) {
   'use strict';
-  const FMT = new Intl.DateTimeFormat('en-u-ca-hebrew', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
   const MONTH_HE = {
     'Tishri': 'תשרי', 'Heshvan': 'חשוון', 'Kislev': 'כסלו', 'Tevet': 'טבת', 'Shevat': 'שבט', 'Adar': 'אדר',
     'Adar I': 'אדר א׳', 'Adar II': 'אדר ב׳', 'Nisan': 'ניסן', 'Iyar': 'אייר', 'Sivan': 'סיוון', 'Tamuz': 'תמוז', 'Av': 'אב', 'Elul': 'אלול'
   };
+
+  // ---- self-contained Hebrew calendar arithmetic (does not depend on the phone's Intl/ICU data) ----
+  // months: 1 Nisan … 6 Elul, 7 Tishri … 11 Shevat, 12 Adar (I), 13 Adar II
+  const EPOCH = -1373428;
+  const isLeap = y => (1 + y * 7) % 19 < 7;
+  const monthsInYear = y => isLeap(y) ? 13 : 12;
+  const elapsedCache = {};
+  function elapsedDays(year) {
+    if (elapsedCache[year] !== undefined) return elapsedCache[year];
+    const py = year - 1;
+    const mEl = 235 * Math.floor(py / 19) + 12 * (py % 19) + Math.floor(((py % 19) * 7 + 1) / 19);
+    const pEl = 204 + 793 * (mEl % 1080);
+    const hEl = 5 + 12 * mEl + 793 * Math.floor(mEl / 1080) + Math.floor(pEl / 1080);
+    const parts = (pEl % 1080) + 1080 * (hEl % 24);
+    const day = 1 + 29 * mEl + Math.floor(hEl / 24);
+    let alt = day;
+    if (parts >= 19440 || (day % 7 === 2 && parts >= 9924 && !isLeap(year)) || (day % 7 === 1 && parts >= 16789 && isLeap(py))) alt++;
+    if (alt % 7 === 0 || alt % 7 === 3 || alt % 7 === 5) alt++;
+    return (elapsedCache[year] = alt);
+  }
+  const daysInYear = y => elapsedDays(y + 1) - elapsedDays(y);
+  function daysInMonth(m, y) {
+    if ([2, 4, 6, 10, 13].includes(m)) return 29;
+    if (m === 12 && !isLeap(y)) return 29;
+    if (m === 8 && daysInYear(y) % 10 !== 5) return 29;
+    if (m === 9 && daysInYear(y) % 10 === 3) return 29;
+    return 30;
+  }
+  function heb2abs(y, m, d) {
+    let t = d;
+    if (m < 7) {
+      for (let k = 7; k <= monthsInYear(y); k++) t += daysInMonth(k, y);
+      for (let k = 1; k < m; k++) t += daysInMonth(k, y);
+    } else for (let k = 7; k < m; k++) t += daysInMonth(k, y);
+    return EPOCH + elapsedDays(y) + t - 1;
+  }
+  function abs2heb(abs) {
+    let y = Math.floor((abs - EPOCH) / 365.24682220597794);
+    while (EPOCH + elapsedDays(y + 1) <= abs) y++;
+    let m = abs < heb2abs(y, 1, 1) ? 7 : 1;
+    while (abs > heb2abs(y, m, daysInMonth(m, y))) m = m % monthsInYear(y) + 1;
+    return { y, m, d: 1 + abs - heb2abs(y, m, 1) };
+  }
+  const NAMES = [null, 'Nisan', 'Iyar', 'Sivan', 'Tamuz', 'Av', 'Elul', 'Tishri', 'Heshvan', 'Kislev', 'Tevet', 'Shevat', 'Adar', 'Adar II'];
 
   function gematria(n) {
     const ones = ['', 'א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט'];
@@ -23,9 +66,11 @@
 
   /** Hebrew date parts of a local calendar day (y, m0 = 0-based month, d). */
   function hdate(y, m0, d) {
-    const parts = FMT.formatToParts(new Date(Date.UTC(y, m0, d, 12)));
-    const get = t => (parts.find(p => p.type === t) || {}).value;
-    return { day: +get('day'), month: get('month'), year: +get('year') };
+    const abs = Math.floor(Date.UTC(y, m0, d) / 86400000) + 719163;
+    const h = abs2heb(abs);
+    let name = NAMES[h.m];
+    if (h.m === 12 && isLeap(h.y)) name = 'Adar I';
+    return { day: h.d, month: name, year: h.y };
   }
 
   function format(h) {
