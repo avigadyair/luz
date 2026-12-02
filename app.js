@@ -145,7 +145,8 @@ function render() {
     state.scrolledFor = state.day;
     const target = isToday ? Math.max(minH, nowH - 1) : Math.max(minH, Math.min(8, ...timed.map(x => hourOf(x.e))));
     const el = document.getElementById('h' + target);
-    $('#grid').scrollTop = el ? el.offsetTop - $('#grid').offsetTop : 0;
+    const banner = $('#grid .holiday');
+    $('#grid').scrollTop = el ? el.offsetTop - $('#grid').offsetTop - (banner ? banner.offsetHeight : 0) : 0;
   }
 }
 
